@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkPendingRelease } from '../dist/checker.js';
 import { isProductionDependency } from '../dist/dependency.js';
-import { getOctokit } from '../dist/github.js';
+import { getOctokit, MAX_MANIFEST_BYTES, MAX_REPOSITORY_MANIFEST_BYTES } from '../dist/github.js';
 import { commitSha, initMockOctokit, mockCommitFiles, npmLock, npmLockResponse } from './helpers/github.mjs';
 
 initMockOctokit('test-token');
@@ -49,6 +49,35 @@ for (const scenario of ['duplicate head read', 'baseline read', 'baseline parse'
     assert.deepEqual(contents.mock.calls.map(({ arguments: [{ ref }] }) => ref), [headSha, baseSha]);
   });
 }
+
+test('charges both pinned Node manifests to the shared repository budget', async (t) => {
+  const { repos } = getOctokit();
+  const baseSha = commitSha('refs/tags/v1');
+  const headSha = commitSha('heads/main');
+  const gemspecCount = MAX_REPOSITORY_MANIFEST_BYTES / MAX_MANIFEST_BYTES - 1;
+  const gemspecs = Array.from({ length: gemspecCount }, (_, index) => `gem-${index}.gemspec`);
+  const gemspec = '#'.padEnd(MAX_MANIFEST_BYTES);
+  t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
+  t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  mockCommitFiles(t.mock, ['package.json']);
+  t.mock.method(repos, 'compareCommits', async () => ({ data: {
+    files: [{ filename: 'package.json' }, { filename: 'Gemfile.lock' }],
+    commits: [{ sha: 'bump', commit: { message: 'Bump runtime from 1.0.0 to 2.0.0' } }],
+  } }));
+  const contents = t.mock.method(repos, 'getContent', async ({ path, ref }) => {
+    if (gemspecs.includes(path)) return { data: gemspec };
+    assert.equal(path, 'package.json');
+    const version = ref === baseSha ? '1.0.0' : '2.0.0';
+    return { data: JSON.stringify({ dependencies: { runtime: version } }).padEnd(MAX_MANIFEST_BYTES / 2 + 1) };
+  });
+
+  const release = await checkPendingRelease('owner', 'repo', ['node', 'ruby'], undefined, async () => gemspecs);
+  assert.equal(release.status, 'incomplete');
+  assert.equal(release.lookupErrors.length, 1);
+  assert.match(release.lookupErrors[0].message, /Manifest budget exceeded for owner\/repo/);
+  const reads = contents.mock.calls.map(({ arguments: [request] }) => request);
+  assert.deepEqual(reads.filter(({ path }) => path === 'package.json').map(({ ref }) => ref), [headSha, baseSha]);
+});
 
 for (const lockfile of ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']) {
   test(`reports a production bump in ${lockfile} alongside a manifest metadata edit`, async (t) => {

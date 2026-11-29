@@ -1,5 +1,5 @@
 import { createConcurrencyLimiter } from './concurrency-limiter.js';
-import { getFileContent, getRepoContents } from './github.js';
+import { createManifestBudget, getFileContent, getRepoContents } from './github.js';
 import { parse } from 'smol-toml';
 import type { ProjectType } from './types.js';
 import { productionGemNames } from './gemfile.js';
@@ -7,6 +7,7 @@ import { rubyRuntimeDependencies } from './ruby.js';
 import { swiftDependencies } from './swift.js';
 import { parseGradleDependencies } from './gradle.js';
 import { createNodeManifestLoader } from './npm-dependency-change.js';
+import { decodeGoString } from './go-string.js';
 
 type DependencyChecker = (pkg: string) => Promise<boolean>;
 type ReadManifest = (path: string, optional?: boolean) => Promise<string>;
@@ -21,17 +22,11 @@ export const createDependencyChecker = (
   type: ProjectType | ProjectType[],
   getContents?: () => Promise<string[]>,
   ref?: string,
-  loadManifest = createNodeManifestLoader(owner, repo, ref)
+  budget = createManifestBudget(owner, repo),
+  loadManifest = createNodeManifestLoader(owner, repo, ref, budget)
 ): DependencyChecker => {
-  const files = new Map<string, Promise<string>>();
-  const file: ReadManifest = (path, optional) => {
-    if (!files.has(path)) {
-      const download = () => getFileContent(owner, repo, path, ref, optional);
-      files.set(path, path.endsWith('.gemspec') ? limitGemspecDownload(download) : download());
-    }
-    return files.get(path)!;
-  };
-  const types = Array.isArray(type) ? type : [type];
+  const file: ReadManifest = (path, optional) => getFileContent(owner, repo, path, ref, optional, budget);
+  const types = Array.isArray(type) ? [...new Set(type)] : [type];
   let checkers: Promise<DependencyChecker[]> | undefined;
   return async (pkg) => {
     checkers ??= Promise.all(types.map((type) => type === 'node' ? loadNode(loadManifest) : loaders[type](file,
@@ -55,8 +50,14 @@ const limitGemspecDownload = createConcurrencyLimiter(8);
 const loadRuby: DependencyLoader = async (file, contents) => {
   const names = await contents();
   const hasGemfile = names.includes('Gemfile');
-  const gemspecNames = names.filter((name) => name.endsWith('.gemspec'));
-  const dependencies = new Set((await Promise.all(gemspecNames.map((name) => file(name)))).flatMap(rubyRuntimeDependencies));
+  const gemspecNames = [...new Set(names.filter((name) => name.endsWith('.gemspec')))];
+  const dependencies = new Set<string>();
+  await Promise.all(gemspecNames.map((name) => limitGemspecDownload(async () => {
+    for (const dependency of rubyRuntimeDependencies(await file(name))) {
+      // Copy names so a substring cannot keep the whole gemspec alive.
+      dependencies.add(Buffer.from(dependency, 'utf16le').toString('utf16le'));
+    }
+  })));
   let gemfileDependencies: Promise<ReadonlySet<string>> | undefined;
   return async (pkg) => {
     if (dependencies.has(pkg)) return true;
@@ -142,14 +143,18 @@ const loadGo: DependencyLoader = async (file) => {
   const content = await file('go.mod');
   let block = '';
   const modules = content.split(/\r?\n/).flatMap((line) => {
-    const declaration = line.replace(/\/\/.*$/, '').trim();
+    const declaration = line.replace(/"(?:[^"\\]|\\.)*"|\/\/.*$/g, (token) =>
+      token.startsWith('//') ? '' : token
+    ).trim();
     if (declaration === ')') { block = ''; return []; }
     const opening = declaration.match(/^(\w+)\s*\($/);
     if (opening) { block = opening[1]; return []; }
     const requirement = block === 'require' ? declaration :
       block === '' ? declaration.match(/^require\s+(.+)$/)?.[1] ?? '' : '';
-    const module = requirement.match(/^(?:"([^"]+)"|([^\s"]+))\s+\S+$/);
-    return module ? [module[1] ?? module[2]] : [];
+    const module = requirement.match(/^(?:"((?:[^"\\]|\\.)+)"|([^\s"]+))\s+\S+$/);
+    if (!module) return [];
+    const path = module[2] ?? decodeGoString(module[1]);
+    return path === undefined ? [] : [path];
   });
   return async (pkg) => modules.includes(pkg);
 };
