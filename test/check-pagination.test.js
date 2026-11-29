@@ -102,7 +102,7 @@ test('shares four suite slots across repositories for the full pagination and yi
       html_url: `https://github.com/owner/repo/actions/runs/${index}`,
     });
     octokit.hook.wrap('request', async (_request, options) => {
-      const { url } = options;
+      const { url } = octokit.request.endpoint.parse(options);
       requests.push(url);
       const { searchParams } = new URL(url);
       if (url === suiteUrl) {
@@ -309,17 +309,20 @@ test('indexes same-named checks across pages and preserves the order of survivin
   });
 });
 
-test('reports an unavailable first check-suite page as incomplete', async () => {
+test('preserves the original HTTP 409 error from the first check-suite page', async (t) => {
   initOctokit('test-token');
   const octokit = getOctokit();
-  octokit.hook.wrap('request', async (_request, { url }) => {
-    if (url.endsWith('/statuses')) return { data: [] };
+  t.mock.method(octokit.repos, 'listCommitStatusesForRef', async () => ({ data: [] }));
+  const error = Object.assign(new Error('Check suite listing unavailable'), { status: 409 });
+  octokit.hook.wrap('request', async (_request, options) => {
+    const { url } = octokit.request.endpoint.parse(options);
     assert.ok(new URL(url).pathname.endsWith('/check-suites'), url);
-    throw Object.assign(new Error('Check suite listing unavailable'), { status: 409 });
+    throw error;
   });
 
   const getHead = async () => ({ status: 'found', head: { sha, treeSha: 'head-tree' } });
   const result = await checkCIStatus('owner', 'repo', getHead);
   assert.equal(result.status, 'incomplete');
-  assert.deepEqual(result.endpointErrors.map(({ message }) => message), ['Check suite count unavailable']);
+  assert.equal(result.endpointErrors.length, 1);
+  assert.equal(result.endpointErrors[0], error);
 });

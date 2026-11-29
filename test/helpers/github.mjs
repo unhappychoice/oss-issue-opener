@@ -16,10 +16,8 @@ export const initMockOctokit = (token) => {
 
 export const mockCheckRunIterator = (tracker, iterate) => {
   const client = getOctokit();
-  return tracker.method(client.paginate, 'iterator', (endpoint, params) =>
-    endpoint === client.checks.listSuitesForRef
-      ? (async function* () { yield { data: Object.assign([], { total_count: 0 }) }; })()
-      : iterate(endpoint, params));
+  tracker.method(client.checks, 'listSuitesForRef', async () => ({ data: { total_count: 0, check_suites: [] } }));
+  return tracker.method(client.paginate, 'iterator', iterate);
 };
 
 export const mockCommitFiles = (tracker, paths) => {

@@ -89,8 +89,8 @@ test('preserves the request error when check runs retrieval fails', async () => 
   });
 
   await assert.rejects(Array.fromAsync(getCheckRuns('owner', 'repo', 'main')), (error) => error === failure);
-  assert.equal(request.mock.callCount(), 2);
-  assert.deepEqual(request.mock.calls[1].arguments, [
+  assert.equal(request.mock.callCount(), 1);
+  assert.deepEqual(request.mock.calls[0].arguments, [
     getOctokit().checks.listForRef, { owner: 'owner', repo: 'repo', ref: 'main', per_page: 100 },
   ]);
 });

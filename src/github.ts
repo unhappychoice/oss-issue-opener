@@ -309,9 +309,8 @@ export async function listWorkflowIds(
 async function* listCheckRunPages(owner: string, repo: string, ref: string) {
   const client = getOctokit();
   const params = { owner, repo, ref, per_page: 100 };
-  const suitePages = client.paginate.iterator(client.checks.listSuitesForRef, params)[Symbol.asyncIterator]();
-  let page = await suitePages.next();
-  const totalCount = page.value?.data.total_count;
+  const firstPage = await client.checks.listSuitesForRef(params);
+  const { total_count: totalCount } = firstPage.data;
   if (totalCount === undefined) throw new Error('Check suite count unavailable');
   if (totalCount <= 1000) {
     for await (const { data: runs } of client.paginate.iterator(client.checks.listForRef, params)) yield runs;
@@ -319,8 +318,8 @@ async function* listCheckRunPages(owner: string, repo: string, ref: string) {
   }
 
   let failure: { error: unknown } | undefined;
-  for (; !page.done; page = await suitePages.next()) {
-    const lookups = page.value.data.map(({ id }) => loadCheckSuite(client, owner, repo, id));
+  for await (const suites of listCheckSuitePages(client, firstPage)) {
+    const lookups = suites.map(({ id }) => loadCheckSuite(client, owner, repo, id));
     for (let start = 0; start < lookups.length; start += CHECK_SUITE_CONCURRENCY) {
       const results = await Promise.all(lookups.slice(start, start + CHECK_SUITE_CONCURRENCY));
       for (const { pages } of results) yield* pages;
@@ -328,6 +327,16 @@ async function* listCheckRunPages(owner: string, repo: string, ref: string) {
     }
   }
   if (failure) throw failure.error;
+}
+
+async function* listCheckSuitePages(
+  client: Octokit, firstPage: Awaited<ReturnType<Octokit['checks']['listSuitesForRef']>>,
+) {
+  yield firstPage.data.check_suites;
+  const url = firstPage.headers.link?.match(/<([^<>]+)>;\s*rel="next"/)?.[1];
+  if (!url) return;
+  type CheckSuite = typeof firstPage.data.check_suites[number];
+  for await (const { data } of client.paginate.iterator<CheckSuite>(`GET ${url}`)) yield data;
 }
 
 const CHECK_SUITE_CONCURRENCY = 4;

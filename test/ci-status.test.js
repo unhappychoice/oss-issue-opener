@@ -185,7 +185,8 @@ test('evaluates the same commit when the default branch advances between CI look
     [{ owner: 'owner', repo: 'repo', branch: 'main' }],
   ]);
   assert.deepEqual(statuses.mock.calls.map(({ arguments: [params] }) => params.ref), [sha]);
-  assert.deepEqual(checks.mock.calls.map(({ arguments: [_, params] }) => params.ref), [sha, sha]);
+  assert.equal(client.checks.listSuitesForRef.mock.calls[0].arguments[0].ref, sha);
+  assert.deepEqual(checks.mock.calls.map(({ arguments: [_, params] }) => params.ref), [sha]);
 });
 
 test('skips CI lookups when the default branch has no head', async () => {
