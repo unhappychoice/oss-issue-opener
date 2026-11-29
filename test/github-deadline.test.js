@@ -3,20 +3,25 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { getDefaultBranchHead, getFileContent, initOctokit, MAX_MANIFEST_BYTES } from '../dist/github.js';
+import { publicRepository } from './helpers/github.mjs';
 
 const entryPoint = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 const sha = 'a'.repeat(40);
 
+const mockManifestFetch = (tracker, stream) => {
+  tracker.method(globalThis, 'fetch', async (url) => {
+    if (new URL(url).pathname === '/repos/owner/repo') return Response.json(publicRepository);
+    return new Response(new ReadableStream(stream));
+  });
+};
+
 test('propagates a raw manifest body read failure', async (t) => {
   const failure = new Error('Manifest stream interrupted');
   initOctokit('test-token');
-  t.mock.method(globalThis, 'fetch', async (url) => {
-    if (new URL(url).pathname === '/repos/owner/repo') return Response.json({ private: false, visibility: 'public' });
-    return new Response(new ReadableStream({
-      pull(stream) {
-        stream.error(failure);
-      },
-    }));
+  mockManifestFetch(t.mock, {
+    pull(stream) {
+      stream.error(failure);
+    },
   });
 
   await assert.rejects(getFileContent('owner', 'repo', 'package.json', sha), (error) => error === failure);
@@ -27,13 +32,13 @@ test('cancels an oversized manifest stream before reading the full response', as
   const chunk = new Uint8Array(MAX_MANIFEST_BYTES / 2);
   let pulls = 0;
   const cancel = t.mock.fn();
-  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+  mockManifestFetch(t.mock, {
     pull(stream) {
       if (++pulls === 10) stream.close();
       else stream.enqueue(chunk);
     },
     cancel,
-  })));
+  });
 
   await assert.rejects(getFileContent('owner', 'repo', 'package.json', sha), /Manifest size limit exceeded/);
   assert.ok(pulls < 10);
@@ -43,13 +48,13 @@ test('cancels an oversized manifest stream before reading the full response', as
 test('decodes UTF-8 characters split across manifest chunks', async (t) => {
   initOctokit('test-token');
   const bytes = new TextEncoder().encode('é');
-  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+  mockManifestFetch(t.mock, {
     start(stream) {
       stream.enqueue(bytes.subarray(0, 1));
       stream.enqueue(bytes.subarray(1));
       stream.close();
     },
-  })));
+  });
 
   assert.equal(await getFileContent('owner', 'repo', 'example.gemspec', sha), 'é');
 });
