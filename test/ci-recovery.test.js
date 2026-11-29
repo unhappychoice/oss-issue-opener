@@ -39,7 +39,7 @@ const passedLint = { context: 'lint', state: 'success', creator: { login: 'ci-bo
 const setup = (t, {
   alerts = [alert], runs = [passedBuild], statuses = [passedLint], checksError, listError, closeError, commentError,
   persistIssues = false, workflowError, authError, login = author, existingComments = [], currentAlert = (issue) => issue, staleListing = false,
-  getHead = () => sha,
+  getHead = () => sha, commentPages = function* (comments) { yield comments; },
 } = {}) => {
   initOctokit('test-token');
   const client = getOctokit();
@@ -66,12 +66,7 @@ const setup = (t, {
     return { data: { workflow_runs: workflows } };
   });
   t.mock.method(client.checks, 'listSuitesForRef', async () => ({ data: { total_count: 0 } }));
-  t.mock.method(client.paginate, 'iterator', async function* () {
-    yield { data: runs };
-    if (checksError) throw checksError;
-  });
   t.mock.method(client, 'paginate', async (endpoint, params) => {
-    if (endpoint === client.issues.listComments) return comments;
     assert.equal(endpoint, client.issues.listForRepo);
     assert.equal(params.labels, 'ci-failure');
     assert.equal(params.state, 'open');
@@ -79,6 +74,15 @@ const setup = (t, {
     if (listError) throw listError;
     return staleListing ? alerts : alerts.filter(({ number }) => open.has(number));
   });
+  client.paginate.iterator = async function* (endpoint, params) {
+    if (endpoint === client.issues.listComments) {
+      assert.deepEqual(params, { owner: issueOwner, repo: 'oss-issue-opener', issue_number: params.issue_number, per_page: 100 });
+      for (const page of commentPages(comments, events)) yield { data: page };
+      return;
+    }
+    yield { data: runs };
+    if (checksError) throw checksError;
+  };
   t.mock.method(client.issues, 'create', async ({ title, body, labels }) => {
     const issue = { ...alert, number: alerts.length + 1, title, body, labels };
     alerts.push(issue);
@@ -371,16 +375,46 @@ test('a queued scan skips a closed alert returned by a stale listing at the same
   ]);
 });
 
-test('retries a failed close without repeating the recovery comment', async (t) => {
+test('retries a failed close after finding the recovery comment on the first page', async (t) => {
+  const revalidated = t.mock.fn((issue) => issue);
   const { run, events } = setup(t, {
     closeError: new Error('Update unavailable'),
     existingComments: [{ user: { login: issueOwner }, body: recoveryComment }],
+    currentAlert: revalidated,
+    commentPages: function* (comments, events) {
+      events.push('comments page 1');
+      yield comments;
+      if (comments.length > 1) throw new Error('Later page unavailable');
+      events.push('comments page 2');
+      yield [];
+    },
   });
   await assert.rejects(run(true), /Failed 1 maintenance operations/);
+  revalidated.mock.resetCalls();
   await run(true);
+  assert.equal(revalidated.mock.callCount(), 1);
   assert.deepEqual(events.map((event) => typeof event === 'string' ? event : event[0]),
-    ['list', 'comment', 'close', 'list', 'close']);
+    ['list', 'comments page 1', 'comments page 2', 'comment', 'close', 'list', 'comments page 1', 'close']);
 });
+
+for (const hasMatch of [true, false]) {
+  test(hasMatch ? 'reuses a recovery comment on a later page' : 'searches all pages before posting a recovery comment', async (t) => {
+    const { run, events } = setup(t, {
+      commentPages: function* (_comments, events) {
+        events.push('comments page 1');
+        yield [{ user: { login: issueOwner }, body: recoveryComment }];
+        events.push('comments page 2');
+        yield [{ user: { login: author }, body: hasMatch ? recoveryComment : `${recoveryComment}\n` }];
+        events.push('comments page 3');
+        yield [];
+      },
+    });
+    await run(true);
+    assert.deepEqual(events.map((event) => typeof event === 'string' ? event : event[0]), [
+      'list', 'comments page 1', 'comments page 2', ...(hasMatch ? [] : ['comments page 3', 'comment']), 'close',
+    ]);
+  });
+}
 
 test('leaves the issue open if the recovery comment fails', async (t) => {
   const { run, events } = setup(t, { commentError: new Error('Comment unavailable') });
