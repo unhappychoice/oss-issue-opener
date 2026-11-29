@@ -592,8 +592,15 @@ export const completeIssue = async (
 ): Promise<boolean> => {
   const client = getOctokit();
   const params = { owner, repo, issue_number };
-  const comments = await client.paginate(client.issues.listComments, { ...params, per_page: 100 });
-  if (!comments.some((comment) => comment.user?.login === author && comment.body === body)) {
+  const pages = client.paginate.iterator(client.issues.listComments, { ...params, per_page: 100 });
+  let hasRecoveryComment = false;
+  for await (const { data: comments } of pages) {
+    if (comments.some((comment) => comment.user?.login === author && comment.body === body)) {
+      hasRecoveryComment = true;
+      break;
+    }
+  }
+  if (!hasRecoveryComment) {
     if (!(await isEligible((await client.issues.get(params)).data))) return false;
     await client.issues.createComment({ ...params, body });
   }
