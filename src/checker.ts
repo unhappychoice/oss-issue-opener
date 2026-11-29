@@ -1,7 +1,7 @@
 import { createConcurrencyLimiter } from './concurrency-limiter.js';
 import { getCommitStatus, getCheckRuns, listWorkflowIds, getDefaultBranchHead, getLatestRelease, compareCommits, getCommitFilePages, getRepoContents, createManifestBudget } from './github.js';
 import type { CIResult, ComparedCommit, ManifestBudget } from './github.js';
-import { createNpmDependencyChangeChecker } from './npm-dependency-change.js';
+import { createNodeManifestLoader, createNpmDependencyChangeChecker } from './npm-dependency-change.js';
 import { createDependencyChecker } from './dependency.js';
 import { getDependencyProjectTypes, getSourcePatterns } from './project-type.js';
 import { recoveryCheckKey } from './recovery-key.js';
@@ -154,9 +154,10 @@ export const checkPendingRelease = async (
   const changedDependencyTypes = getDependencyProjectTypes(files);
   const dependencyTypes = types.filter((type) => changedDependencyTypes.includes(type));
   const budget = createManifestBudget(owner, repo);
+  const loadManifest = createNodeManifestLoader(owner, repo, headSha, budget);
   const { dependencyUpdates, lookupErrors } = await findDependencyUpdates(
-    owner, repo, getCommitPages, dependencyTypes, headSha, getPinnedContents, budget,
-    createNpmDependencyChangeChecker(owner, repo, baseSha, headSha, files, budget)
+    owner, repo, getCommitPages, dependencyTypes, headSha, getPinnedContents, budget, loadManifest,
+    createNpmDependencyChangeChecker(owner, repo, baseSha, headSha, files, budget, loadManifest)
   );
 
   const compareUrl = `https://github.com/${owner}/${repo}/compare/${baseSha}...${headSha}`;
@@ -177,12 +178,13 @@ const findDependencyUpdates = async (
   headSha: string,
   getContents: GetContents,
   budget: ManifestBudget,
+  loadManifest: ReturnType<typeof createNodeManifestLoader>,
   hasNpmChange: ReturnType<typeof createNpmDependencyChangeChecker>
 ): Promise<{ dependencyUpdates: DependencyUpdate[]; lookupErrors: unknown[] }> => {
   if (types.length === 0) return { dependencyUpdates: [], lookupErrors: [] };
   const checkers = types.map((type) => ({
     type,
-    check: createDependencyChecker(owner, repo, type, getContents, headSha, budget),
+    check: createDependencyChecker(owner, repo, type, getContents, headSha, budget, loadManifest),
   }));
   const checkBump = async (sha: string, bump: DependencyUpdate) => {
     const checkResults = await Promise.allSettled(checkers.map(async ({ type, check }) =>
@@ -194,12 +196,12 @@ const findDependencyUpdates = async (
       const attribution = productionTypes.length > 0
         ? await attributeBump(owner, repo, sha, productionTypes)
         : undefined;
-      const { changed, errors } = attribution?.type === 'node'
+      const { changed, snapshotFailures } = attribution?.type === 'node'
         ? await hasNpmChange(bump, attribution.paths)
-        : { changed: attribution !== undefined, errors: [] };
-      return { updates: changed ? [bump] : [], productionErrors, fileErrors: errors };
+        : { changed: attribution !== undefined, snapshotFailures: [] };
+      return { updates: changed ? [bump] : [], productionErrors, snapshotFailures, fileErrors: [] };
     } catch (error) {
-      return { updates: [], productionErrors, fileErrors: [error] };
+      return { updates: [], productionErrors, snapshotFailures: [], fileErrors: [error] };
     }
   };
 
@@ -237,10 +239,16 @@ const findDependencyUpdates = async (
   const dependencyUpdates: DependencyUpdate[] = [];
   const productionErrors = new Set<unknown>();
   const fileErrors: unknown[] = [];
+  const snapshotFailures = new Set<PromiseRejectedResult>();
   for (const result of results) {
     dependencyUpdates.push(...result.updates);
     result.productionErrors.forEach((error) => productionErrors.add(error));
     fileErrors.push(...result.fileErrors);
+    for (const failure of result.snapshotFailures) {
+      if (snapshotFailures.has(failure)) continue;
+      snapshotFailures.add(failure);
+      fileErrors.push(failure.reason);
+    }
   }
   return { dependencyUpdates, lookupErrors: [...lookupErrors, ...productionErrors, ...fileErrors] };
 };
