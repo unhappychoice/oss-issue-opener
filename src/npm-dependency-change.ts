@@ -30,33 +30,37 @@ export const createNpmDependencyChangeChecker = (
   loadManifest: ReturnType<typeof createNodeManifestLoader>
 ) => {
   const pathSet = new Set(paths);
-  const comparisons = new Map<string, Promise<(bump: DependencyUpdate) => boolean>>();
-  return async (bump: DependencyUpdate, bumpPaths: string[]): Promise<{ changed: boolean; errors: unknown[] }> => {
+  const comparisons = new Map<string, Promise<PromiseSettledResult<unknown>[]>>();
+  const compare = (path: string) => {
+    const cached = comparisons.get(path);
+    if (cached) return cached;
+    const load = (ref: string) => path === 'package.json'
+      ? loadManifest(ref).then((manifest) => {
+        if ('parseError' in manifest) throw manifest.parseError;
+        return manifest.snapshot;
+      })
+      : limitDownload(() => getFileContent(owner, repo, path, ref, true, budget)).then(parseSnapshot);
+    const snapshots = Promise.allSettled([...new Set([baseSha, headSha])].map(load));
+    comparisons.set(path, snapshots);
+    return snapshots;
+  };
+
+  return async (bump: DependencyUpdate, bumpPaths: string[]) => {
     const relevant = bumpPaths.filter((path) => pathSet.has(path));
     const npmPaths = relevant.filter((path) => npmFiles.has(path));
     const otherLockfileChanged = relevant.some((path) => otherNodeLockfile.test(path));
-    const checks = npmPaths.map((path) => {
-      if (!comparisons.has(path)) {
-        const load = (ref: string) => path === 'package.json'
-          ? loadManifest(ref).then((manifest) => {
-            if ('parseError' in manifest) throw manifest.parseError;
-            return manifest.snapshot;
-          })
-          : limitDownload(() => getFileContent(owner, repo, path, ref, true, budget)).then(parseSnapshot);
-        comparisons.set(path, Promise.all([load(baseSha), load(headSha)]).then(([base, head]) =>
-          ({ pkg, to }) => {
-            const version = dependencyVersion(head, path, pkg);
-            if (typeof version !== 'string' || version === dependencyVersion(base, path, pkg)) return false;
-            return version === to || (path === 'package.json' && version.replace(/^[~^]/, '') === to);
-          }
-        ));
-      }
-      return comparisons.get(path)!;
-    });
-    const results = await Promise.allSettled(checks);
+    const results = await Promise.all(npmPaths.map(async (path) => {
+      const snapshots = await compare(path);
+      const [base, head = base] = snapshots;
+      return {
+        changed: base.status === 'fulfilled' && head.status === 'fulfilled'
+          && matchesBump(base.value, head.value, path, bump),
+        snapshotFailures: snapshots.filter((snapshot) => snapshot.status === 'rejected'),
+      };
+    }));
     return {
-      changed: otherLockfileChanged || results.some((result) => result.status === 'fulfilled' && result.value(bump)),
-      errors: results.flatMap((result): unknown[] => result.status === 'rejected' ? [result.reason] : []),
+      changed: otherLockfileChanged || results.some((result) => result.changed),
+      snapshotFailures: results.flatMap((result) => result.snapshotFailures),
     };
   };
 };
@@ -78,4 +82,10 @@ const dependencyVersion = (snapshot: unknown, path: string, pkg: string): unknow
   const packages = property(snapshot, 'packages');
   if (packages === undefined) return property(dependency, 'version');
   return property(property(packages, `node_modules/${pkg}`), 'version');
+};
+
+const matchesBump = (base: unknown, head: unknown, path: string, { pkg, to }: DependencyUpdate): boolean => {
+  const version = dependencyVersion(head, path, pkg);
+  if (typeof version !== 'string' || version === dependencyVersion(base, path, pkg)) return false;
+  return version === to || (path === 'package.json' && version.replace(/^[~^]/, '') === to);
 };
