@@ -266,6 +266,23 @@ test('retains both recovered checks when a near-limit alert gains an identifiabl
   assert.deepEqual(new Set(keys), new Set([key1, key2]));
 });
 
+test('preserves an edited body at the issue limit and removes its recovery identities', async (t) => {
+  const repo = 'owner/repo';
+  const firstCheck = { name: 'build', source: 'check', workflowId: 1 };
+  const nextCheck = { name: 'lint', source: 'check', workflowId: 2 };
+  const initial = buildCIFailureIssue(repo, [firstCheck]);
+  const edited = initial.body.replace('**Actions**', '**Workflow history**') + '\n';
+  const notes = 'a'.repeat(65_536 - edited.length - 2) + '\n\n';
+  const alerts = setupAlertUpdate(t, {
+    number: 1, title: initial.title, body: notes + edited, labels: [{ name: 'ci-failure' }], state: 'open',
+  });
+  assert.equal(alerts[0].body.length, 65_536);
+
+  await createIssuesInBatch([buildCIFailureIssue(repo, [nextCheck])]);
+
+  assert.equal(alerts[0].body, notes + edited.replace(` ${recoveryCheckKey(firstCheck)} -->`, ' -->'));
+});
+
 test('falls back to a bare marker and requires manual closure when the merged checks exceed the recovery budget', async (t) => {
   const repo = 'owner/repo';
 
@@ -330,15 +347,18 @@ test('stops reclaiming space at a non-bullet line in an existing alert', async (
   const recorded = { name: 'build', source: 'check', workflowId: 1 };
   const incoming = { name: 'lint', source: 'check', workflowId: 2 };
   const initial = buildCIFailureIssue(repo, [recorded]);
-  const note = `\n${'a'.repeat(65_536 - initial.body.length - '\n- tail'.length)}`;
-  const body = initial.body.replace('- build', `- build${note}\n- tail`);
+  const tail = `- ${'tail'.repeat(32)}`;
+  const note = 'a'.repeat(65_536 - initial.body.length - tail.length - 2);
+  const body = initial.body.replace('- build', `- build\n${note}\n${tail}`);
+  assert.equal(body.length, 65_536);
   const alerts = setupAlertUpdate(t, {
     number: 1, title: initial.title, body, labels: [{ name: 'ci-failure' }], state: 'open',
   });
 
   await createIssuesInBatch([buildCIFailureIssue(repo, [incoming])]);
 
-  assert.equal(alerts[0].body, body.replace('- tail', '- ... and 1 more')
+  assert.ok(alerts[0].body.length <= 65_536);
+  assert.equal(alerts[0].body, body.replace(tail, '- ... and 1 more')
     .replace(' -->', ` ${recoveryCheckKey(incoming)} -->`));
 });
 
@@ -451,17 +471,19 @@ test('a subsequent batch skips notifications created by the preceding batch', as
   assert.equal(logs.mock.calls.filter(({ arguments: [message] }) => message.includes('[skip]')).length, 2);
 });
 
-test('skips updating an existing CI alert when its source is private', async (t) => {
+test('skips updating an edited CI alert when its source is private', async (t) => {
   const repo = 'owner/repo';
   const initial = buildCIFailureIssue(repo, [{ name: 'build', source: 'check', workflowId: 1, url: '' }]);
+  const edited = initial.body.replace('**Actions**', '**Workflow history**') + '\n';
   const alerts = setupAlertUpdate(t, {
-    number: 1, title: initial.title, body: initial.body, labels: ['ci-failure'], state: 'open',
+    number: 1, title: initial.title, body: edited, labels: ['ci-failure'], state: 'open',
   });
   getOctokit().repos.get.mock.mockImplementation(async () => ({ data: { private: true, visibility: 'private' } }));
 
   const next = buildCIFailureIssue(repo, [{ name: 'lint', source: 'status', publisherId: 2, url: '' }]);
   await createIssuesInBatch([next]);
 
-  assert.equal(alerts[0].body, initial.body);
+  assert.equal(alerts[0].body, edited);
+  assert.equal(getOctokit().repos.get.mock.callCount(), 1);
   assert.equal(getOctokit().issues.update.mock.callCount(), 0);
 });
