@@ -87,6 +87,19 @@ test('Gradle skips the catalog for direct-only scripts', async () => {
   });
 });
 
+test('the boolean Gradle checker propagates catalog lookup failures', async () => {
+  stubRepository({ 'build.gradle': 'implementation("org.example:direct:1.0"); api(libs.helper)' });
+  const repos = getOctokit().repos;
+  const getContent = repos.getContent;
+  const cause = Object.assign(new Error('Catalog HTTP 503'), { status: 503 });
+  mock.method(repos, 'getContent', async (params) => {
+    if (params.path === 'gradle/libs.versions.toml') throw cause;
+    return getContent(params);
+  });
+  const check = createDependencyChecker('owner', 'repo', 'kotlin');
+  await assert.rejects(check('org.example:direct'), (error) => error === cause);
+});
+
 test('release checks reuse parsed Node dependencies and report updates matching the head', async () => {
   const calls = stubRepository({ 'package.json': JSON.stringify({
     dependencies: { first: '*', second: '*' }, devDependencies: { dev: '*' },

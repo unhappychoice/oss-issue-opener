@@ -617,6 +617,46 @@ test('skips root listings when neither releases nor tags provide a baseline', as
   });
 });
 
+for (const directMatch of [true, false]) {
+  const declaration = directMatch ? 'direct dependency' : 'alias-only candidate';
+  test(`checks a Gradle ${declaration} when the version catalog is unavailable`, async () => {
+    const repos = stubInvestigations();
+    const filename = 'build.gradle.kts';
+    const cause = Object.assign(new Error('Catalog HTTP 503'), { status: 503 });
+    mockCommitFiles(mock, [filename]);
+    mock.method(repos, 'compareCommits', async () => ({ data: {
+      files: [{ filename }],
+      commits: [{ sha: 'bump', commit: { message: 'Bump com.example:runtime from 1.0 to 1.1' } }],
+    } }));
+    mock.method(repos, 'getContent', async ({ path, ref }) => {
+      assert.equal(ref, headSha('repo'));
+      if (path === '') return { data: [{ name: filename }] };
+      if (path === 'gradle/libs.versions.toml') throw cause;
+      assert.equal(path, filename);
+      return { data: directMatch
+        ? 'dependencies { implementation("com.example:runtime:1.1"); implementation(libs.helper) }'
+        : 'dependencies { implementation(libs.runtime) }' };
+    });
+    const { deps, batches } = setup({
+      listOrgRepos: async function* (org) {
+        if (org === 'unhappychoice') yield { fullName: 'owner/repo', defaultBranch: 'main' };
+      },
+      checkCIStatus: async () => ({ status: 'success', failedChecks: [] }),
+      checkPendingRelease,
+      detectProjectTypes,
+    });
+
+    await expectFailures(deps, [['Failed owner/repo: release investigation', cause]]);
+
+    assert.deepEqual(repos.getCommit.mock.calls.map(({ arguments: [{ ref }] }) => ref), [
+      'refs/tags/v1', ...(directMatch ? ['bump'] : []),
+    ]);
+    const issues = batches.flat();
+    assert.deepEqual(issues.map(({ type }) => type), directMatch ? ['pending-release'] : []);
+    if (directMatch) assert.match(issues[0].body, /com\.example:runtime.*1\.0.*1\.1/);
+  });
+}
+
 for (const reason of ['source change', 'production bump', 'development bump', 'no candidate']) {
   test(`reports comparison page failures with ${reason}`, async () => {
     const hasSourceChange = reason === 'source change';

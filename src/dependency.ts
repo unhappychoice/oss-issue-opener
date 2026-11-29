@@ -8,19 +8,32 @@ import { swiftDependencies } from './swift.js';
 import { parseGradleDependencies } from './gradle.js';
 
 type DependencyChecker = (pkg: string) => Promise<boolean>;
+type DependencyMatch = { matches: boolean; lookupErrors: unknown[] };
+type PartialDependencyChecker = (pkg: string) => Promise<boolean | DependencyMatch>;
 type ReadManifest = (path: string, optional?: boolean) => Promise<string>;
 type DependencyLoader = (
   file: ReadManifest,
   contents: () => Promise<string[]>
-) => Promise<DependencyChecker>;
+) => Promise<PartialDependencyChecker>;
 
 export const createDependencyChecker = (
+  ...args: Parameters<typeof createDependencyLookup>
+): DependencyChecker => {
+  const lookup = createDependencyLookup(...args);
+  return async (pkg) => {
+    const { matches, lookupErrors } = await lookup(pkg);
+    if (lookupErrors.length > 0) throw lookupErrors[0];
+    return matches;
+  };
+};
+
+export const createDependencyLookup = (
   owner: string,
   repo: string,
   type: ProjectType | ProjectType[],
   getContents?: () => Promise<string[]>,
   ref?: string
-): DependencyChecker => {
+): ((pkg: string) => Promise<DependencyMatch>) => {
   const files = new Map<string, Promise<string>>();
   const file: ReadManifest = (path, optional) => {
     if (!files.has(path)) {
@@ -30,13 +43,16 @@ export const createDependencyChecker = (
     return files.get(path)!;
   };
   const types = Array.isArray(type) ? type : [type];
-  let checkers: Promise<DependencyChecker[]> | undefined;
+  let checkers: Promise<PartialDependencyChecker[]> | undefined;
   return async (pkg) => {
     checkers ??= Promise.all(types.map((type) => loaders[type](file,
       getContents ?? (async () => type === 'ruby' ? getRepoContents(owner, repo, '', ref) : [])
     )));
     const results = await Promise.all((await checkers).map((check) => check(pkg)));
-    return results.some(Boolean);
+    return {
+      matches: results.some((result) => typeof result === 'boolean' ? result : result.matches),
+      lookupErrors: results.flatMap((result) => typeof result === 'boolean' ? [] : result.lookupErrors),
+    };
   };
 };
 
@@ -107,13 +123,18 @@ const loadKotlin: DependencyLoader = async (file, contents) => {
   const groovy = hasKotlin && !hasGroovy ? '' : await file('build.gradle', !hasGroovy);
   const content = groovy || await file('build.gradle.kts', !hasKotlin);
   const { coordinates, aliases } = parseGradleDependencies(content);
-  if (aliases.length > 0) {
-    const catalog = await file('gradle/libs.versions.toml', true);
-    coordinates.push(...gradleCatalogCoordinates(catalog, aliases));
-  }
-  return async (pkg) => coordinates.some((coordinate) =>
+  const matches = (pkg: string) => coordinates.some((coordinate) =>
     coordinate === pkg || coordinate.startsWith(`${pkg}:`)
   );
+  try {
+    if (aliases.length > 0) {
+      const catalog = await file('gradle/libs.versions.toml', true);
+      coordinates.push(...gradleCatalogCoordinates(catalog, aliases));
+    }
+  } catch (error) {
+    return async (pkg) => ({ matches: matches(pkg), lookupErrors: [error] });
+  }
+  return async (pkg) => matches(pkg);
 };
 
 const gradleAccessor = (alias: string): string => alias.replace(/[-_]/g, '.');

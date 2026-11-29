@@ -2,7 +2,7 @@ import { createConcurrencyLimiter } from './concurrency-limiter.js';
 import { getCommitStatus, getCheckRuns, listWorkflowIds, getDefaultBranchHead, getLatestRelease, compareCommits, getCommitFilePages, getRepoContents } from './github.js';
 import type { CIResult, ComparedCommit } from './github.js';
 import { createNpmDependencyChangeChecker } from './npm-dependency-change.js';
-import { createDependencyChecker } from './dependency.js';
+import { createDependencyLookup } from './dependency.js';
 import { getDependencyProjectTypes, getSourcePatterns } from './project-type.js';
 import { recoveryCheckKey } from './recovery-key.js';
 import type { CheckIdentity, CIStatus, DependencyUpdate, FailedCheck, ProjectType, ReleaseStatus } from './types.js';
@@ -176,14 +176,18 @@ const findDependencyUpdates = async (
   if (types.length === 0) return { dependencyUpdates: [], lookupErrors: [] };
   const checkers = types.map((type) => ({
     type,
-    check: createDependencyChecker(owner, repo, type, getContents, headSha),
+    check: createDependencyLookup(owner, repo, type, getContents, headSha),
   }));
   const checkBump = async (sha: string, bump: DependencyUpdate) => {
-    const checkResults = await Promise.allSettled(checkers.map(async ({ type, check }) =>
-      await check(bump.pkg) ? [type] : []
-    ));
-    const productionTypes = checkResults.flatMap((result) => result.status === 'fulfilled' ? result.value : []);
-    const productionErrors = checkResults.flatMap((result): unknown[] => result.status === 'rejected' ? [result.reason] : []);
+    const checkResults = await Promise.allSettled(checkers.map(async ({ type, check }) => ({
+      type, ...await check(bump.pkg),
+    })));
+    const productionTypes = checkResults.flatMap((result) =>
+      result.status === 'fulfilled' && result.value.matches ? [result.value.type] : []
+    );
+    const productionErrors = checkResults.flatMap((result): unknown[] =>
+      result.status === 'rejected' ? [result.reason] : result.value.lookupErrors
+    );
     try {
       const attribution = productionTypes.length > 0
         ? await attributeBump(owner, repo, sha, productionTypes)
