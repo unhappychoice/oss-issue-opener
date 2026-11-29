@@ -343,15 +343,18 @@ test('stops reclaiming space at a non-bullet line in an existing alert', async (
   const recorded = { name: 'build', source: 'check', workflowId: 1 };
   const incoming = { name: 'lint', source: 'check', workflowId: 2 };
   const initial = buildCIFailureIssue(repo, [recorded]);
-  const note = `\n${'a'.repeat(65_536 - initial.body.length - '\n- tail'.length)}`;
-  const body = initial.body.replace('- build', `- build${note}\n- tail`);
+  const tail = `- ${'tail'.repeat(32)}`;
+  const note = 'a'.repeat(65_536 - initial.body.length - tail.length - 2);
+  const body = initial.body.replace('- build', `- build\n${note}\n${tail}`);
+  assert.equal(body.length, 65_536);
   const alerts = setupAlertUpdate(t, {
     number: 1, title: initial.title, body, labels: [{ name: 'ci-failure' }], state: 'open',
   });
 
   await createIssuesInBatch([buildCIFailureIssue(repo, [incoming])]);
 
-  assert.equal(alerts[0].body, body.replace('- tail', '- ... and 1 more')
+  assert.ok(alerts[0].body.length <= 65_536);
+  assert.equal(alerts[0].body, body.replace(tail, '- ... and 1 more')
     .replace(' -->', ` ${recoveryCheckKey(incoming)} -->`));
 });
 
