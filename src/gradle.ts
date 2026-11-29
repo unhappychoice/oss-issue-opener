@@ -50,7 +50,13 @@ const collectGradleDependencies = (content: string): { coordinates: string[]; al
   // so their whole `testing { suites { ... } }` block is excluded like a `constraints { ... }` block.
   const tokens = new RegExp(
     /"""[\s\S]*?(?:"""|(?![\s\S]))|'''[\s\S]*?(?:'''|(?![\s\S]))|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/.source
-    + '|' + /(?<=^|[;{])[^\S\r\n\u2028\u2029]*(?:(constraints\s*(?:\(\s*\)\s*)?\{|testing\s*\{)|((?:implementation|api)\b))|[{}]/.source,
+    + '|' + /(?<=^|[;{])[^\S\r\n\u2028\u2029]*/.source
+    + '(?:(' + /(?:constraints|subprojects)\s*(?:\(\s*\)\s*)?\{|testing\s*\{/.source
+    + '|' + /project\s*\(\s*(?:path\s*=\s*)?/.source
+    + '(?:' + /'''(?!:''')(?:(?!''')[\s\S])+'''|"""(?!:""")(?:(?!""")[^$])+"""/.source
+    + '|' + /'(?!:')[^'\r\n]+'|"(?!:")[^"$\r\n]+"/.source
+    + ')' + /\s*\)\s*\{/.source
+    + ')|' + /((?:implementation|api)\b)/.source + ')|[{}]',
     'gm'
   );
   const argument = new RegExp(
