@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { getDefaultBranchHead, getFileContent, initOctokit } from '../dist/github.js';
+import { getDefaultBranchHead, getFileContent, initOctokit, MAX_MANIFEST_BYTES } from '../dist/github.js';
 
 const entryPoint = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 const sha = 'a'.repeat(40);
@@ -17,6 +17,38 @@ test('propagates a raw manifest body read failure', async (t) => {
   })));
 
   await assert.rejects(getFileContent('owner', 'repo', 'package.json', sha), (error) => error === failure);
+});
+
+test('cancels an oversized manifest stream before reading the full response', async (t) => {
+  initOctokit('test-token');
+  const chunk = new Uint8Array(MAX_MANIFEST_BYTES / 2);
+  let pulls = 0;
+  const cancel = t.mock.fn();
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    pull(stream) {
+      if (++pulls === 10) stream.close();
+      else stream.enqueue(chunk);
+    },
+    cancel,
+  })));
+
+  await assert.rejects(getFileContent('owner', 'repo', 'package.json', sha), /Manifest size limit exceeded/);
+  assert.ok(pulls < 10);
+  assert.equal(cancel.mock.callCount(), 1);
+});
+
+test('decodes UTF-8 characters split across manifest chunks', async (t) => {
+  initOctokit('test-token');
+  const bytes = new TextEncoder().encode('é');
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(stream) {
+      stream.enqueue(bytes.subarray(0, 1));
+      stream.enqueue(bytes.subarray(1));
+      stream.close();
+    },
+  })));
+
+  assert.equal(await getFileContent('owner', 'repo', 'example.gemspec', sha), 'é');
 });
 
 test('CLI reports a stalled CI page and submits findings from another repository before exiting', () => {
