@@ -102,12 +102,18 @@ const checksPassed = (checks: string[], recovery: NonNullable<CIStatus['recovery
 const recordedChecks = (
   issue: Awaited<ReturnType<typeof listCIAlerts>>[number], author: string
 ): { repo: string; checks: string[] } | undefined => {
+  const recorded = eligibleRecoveryMarker(issue, author);
+  return recorded?.checks.length ? recorded : undefined;
+};
+
+const eligibleRecoveryMarker = (
+  issue: Awaited<ReturnType<typeof listCIAlerts>>[number], author: string
+): { repo: string; checks: string[] } | undefined => {
   const { state, user, labels, body, pull_request } = issue;
   if (state !== 'open' || pull_request || user?.login !== author || !labels.some((label) =>
     (typeof label === 'string' ? label : label.name) === 'ci-failure')) return undefined;
 
-  const recorded = readRecoveryMarker(body);
-  return recorded?.checks.length ? recorded : undefined;
+  return readRecoveryMarker(body);
 };
 
 const readRecoveryMarker = (body: string | null | undefined) => {
@@ -248,16 +254,18 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
       let updated = false;
       if (candidates.length > 0) {
         const author = await (login ??= getAuthenticatedLogin());
-        for (const { title, number, user, checks } of candidates) {
+        for (const { title, number, user } of candidates) {
           if (user !== undefined && user?.login !== author) continue;
-          duplicate = true;
-          if (!checks.length) continue;
           try {
-            if (await recordSubsequentFailures(number, issue, author)) {
+            const result = await recordSubsequentFailures(number, issue, author);
+            if (result === 'ineligible') continue;
+            duplicate = true;
+            if (result === 'updated') {
               updated = true;
               console.log(`  [updated] ${title} (#${number})`);
             }
           } catch (cause) {
+            duplicate = true;
             failures.push(new Error(`Failed to update CI alert #${number}`, { cause }));
             console.error(`  [failed] Updating CI alert #${number}`, cause);
           }
@@ -311,10 +319,11 @@ const fitUpdatedRecoveryMarker = (prefix: string, repo: string, checks: string[]
   return prefix + formatRecoveryMarker(repo, []).slice(2);
 };
 
-const recordSubsequentFailures = (number: number, issue: PendingIssue, author: string): Promise<boolean> =>
+const recordSubsequentFailures = (number: number, issue: PendingIssue, author: string) =>
   updateIssueBody(issueOwner, issueRepo, number, (current) => {
-    const recorded = recordedChecks(current, author);
+    const recorded = eligibleRecoveryMarker(current, author);
     if (recorded?.repo !== issue.repo || !current.body) return undefined;
+    if (!recorded.checks.length) return null;
 
     const incoming = readRecoveryMarker(issue.body);
     const checks = incoming?.repo === issue.repo && incoming.checks.length
@@ -323,5 +332,5 @@ const recordSubsequentFailures = (number: number, issue: PendingIssue, author: s
     const trailingWhitespace = current.body.slice(body.length);
     const prefix = body.slice(0, body.lastIndexOf('\n') + 1);
     const updated = fitUpdatedRecoveryMarker(prefix, issue.repo, checks, ISSUE_BODY_LIMIT - trailingWhitespace.length);
-    return updated === body ? undefined : updated + trailingWhitespace;
+    return updated === body ? null : updated + trailingWhitespace;
   });
