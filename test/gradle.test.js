@@ -226,11 +226,33 @@ test('Gradle keeps constraint scope across Groovy dollar slashy strings', () => 
         /* also inside the reason */ /$ }
       api('org.example:third:1.0')
     }
-    def text = $/{ api('org.example:string:1.0') }/$
+    def empty = $//$
+    def text = $/{ api('org.example:string:1.0') } $$/$
     api('org.example:runtime:1.0')
   }`;
   assert.deepEqual(parseGradleDependencies(content).coordinates, ['org.example:runtime:1.0']);
   assert.equal(stripGradleComments(content), content);
+});
+
+test('Gradle bounds delimiter search work across unterminated dollar slashy candidates', (t) => {
+  const declaration = "api('org.example:runtime:1.0')";
+  const indexOf = String.prototype.indexOf;
+  let content = '';
+  let searched = 0;
+  t.mock.method(String.prototype, 'indexOf', function (needle, start) {
+    const match = indexOf.call(this, needle, start);
+    if (this === content && needle === '/$') {
+      searched += (match === -1 ? content.length : match + needle.length) - start;
+    }
+    return match;
+  });
+
+  for (const count of [128, 256, 512]) {
+    content = '$/$$ text\n'.repeat(count) + declaration;
+    searched = 0;
+    assert.deepEqual(parseGradleDependencies(content).coordinates, ['org.example:runtime:1.0']);
+    assert.ok(searched >= content.length - 2 && searched <= 2 * content.length);
+  }
 });
 
 test('Gradle keeps constraint scope across slashy strings at the start of Groovy lists', () => {
