@@ -110,6 +110,9 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
             ? [{ state: 'failure', context: 'build' }] : []);
         }
         if (pathname.endsWith('/example/commits/${sha}/check-suites')) {
+          if (endpoint === 'suite-probe' || endpoint === 'suite-probe-and-runs') {
+            return Response.json({ message: 'Check suite probe unavailable' }, { status: 503 });
+          }
           if (endpoint === 'check-suite') {
             const checkSuites = [{ id: 1 }, { id: 2 }].slice(0, Number(searchParams.get('per_page')));
             return respond({ total_count: 1001, check_suites: checkSuites });
@@ -161,6 +164,12 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
             return Response.json({ message: 'CI page unavailable' }, { status: 503 });
           }
           if (endpoint === 'statuses' || endpoint === 'listing') return respond({ total_count: 0, check_runs: [] });
+          if (endpoint === 'suite-probe') {
+            return respond({
+              total_count: 1,
+              check_runs: [{ name: 'build', status: 'completed', conclusion: ${hasFailure} ? 'failure' : 'success' }],
+            });
+          }
           const next = new URL(url);
           next.searchParams.set('page', '2');
           return respond({
@@ -193,6 +202,8 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
   ['check-suite', true],
   ['check-suite-groups', true],
   ['check-suite-pages', true],
+  ['suite-probe', true],
+  ['suite-probe-and-runs', true],
 ].forEach(([endpoint, hasFailure]) => {
   test(`CLI exits with status 1 after a ${endpoint} error with ${hasFailure ? 'a confirmed failure' : 'no confirmed failures'}`, () => {
     const result = runCLIWithCIFailures(endpoint, hasFailure);
@@ -206,7 +217,8 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
       assert.match(result.stdout, /CI: incomplete/);
       assert.match(result.stdout, /CI failures: 0/);
     }
-    assert.match(result.stderr, /CI page unavailable/);
+    if (endpoint.startsWith('suite-probe')) assert.match(result.stderr, /Check suite probe unavailable/);
+    if (endpoint !== 'suite-probe') assert.match(result.stderr, /CI page unavailable/);
     assert.match(result.stderr, /\[failed\] unhappychoice\/example: CI investigation/);
     assert.match(result.stderr, /status: 503/);
     assert.match(result.stderr, /Fatal error: AggregateError: Failed 1 maintenance operations/);
