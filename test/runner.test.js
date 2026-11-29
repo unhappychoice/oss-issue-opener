@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { runChecks } from '../dist/runner.js';
 import { checkCIStatus, checkPendingRelease } from '../dist/checker.js';
-import { getOctokit, listOrgRepos } from '../dist/github.js';
+import { getOctokit, listOrgRepos, MAX_MANIFEST_BYTES, MAX_REPOSITORY_MANIFEST_BYTES } from '../dist/github.js';
 import { detectProjectTypes } from '../dist/project-type.js';
 import { commitSha, initMockOctokit, mockCommitFiles, mockPublicRepository, npmLockResponse } from './helpers/github.mjs';
 
@@ -515,6 +515,44 @@ test('shares default branch heads per repository and refreshes them on each scan
       assert.ok(body.includes(`/compare/${commitSha('refs/tags/v1')}...${commitSha(`${repo.split('/')[1]}/${scan === 0 ? 'main' : 'next'}`)}`));
     });
   });
+});
+
+test('submits unrelated alerts when gemspecs exceed the repository manifest budget', async () => {
+  const repos = stubInvestigations();
+  mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  const countAtLimit = MAX_REPOSITORY_MANIFEST_BYTES / MAX_MANIFEST_BYTES;
+  const names = Array.from({ length: countAtLimit * 4 }, (_, index) => ({ name: `gem-${index}.gemspec` }));
+  const chunk = new TextEncoder().encode('#'.padEnd(MAX_MANIFEST_BYTES));
+  mockCommitFiles(mock, ['Gemfile.lock']);
+  mock.method(repos, 'compareCommits', async ({ repo }) => ({ data: repo === 'broken'
+    ? { files: [{ filename: 'Gemfile.lock' }], commits: [{ sha: 'bump', commit: { message: 'Bump rack from 1 to 2' } }] }
+    : { files: [], commits: [] } }));
+  const contents = mock.method(repos, 'getContent', async ({ path }) => ({ data: path === '' ? names
+    : new ReadableStream({
+      start(stream) {
+        stream.enqueue(chunk);
+        stream.close();
+      },
+    }) }));
+  const { deps, batches } = setup({
+    checkPendingRelease,
+    detectProjectTypes,
+    checkCIStatus: async (_owner, repo) => ({
+      status: repo === 'last' ? 'failure' : 'success', failedChecks: [],
+    }),
+  });
+
+  await assert.rejects(runChecks(deps), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 1);
+    assert.equal(error.errors[0].message, 'Failed owner/broken: release investigation');
+    assert.match(error.errors[0].cause.message, /Manifest budget exceeded for owner\/broken/);
+    return true;
+  });
+
+  assert.deepEqual(batches.map((batch) => batch.map(({ title }) => title)), [['[CI Failure] owner/last']]);
+  assert.ok(contents.mock.callCount() > countAtLimit + 1);
+  assert.ok(contents.mock.callCount() < names.length + 1);
 });
 
 test('shares the default branch when release comparison is empty', async () => {

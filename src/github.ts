@@ -95,20 +95,65 @@ export const getRepoContents = async (
   return Array.isArray(data) ? data.filter((entry) => entry.type !== 'dir').map((entry) => entry.name) : [];
 };
 
+export const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
+export const MAX_REPOSITORY_MANIFEST_BYTES = 16 * 1024 * 1024;
+export type ManifestBudget = (bytes: number) => void;
+
+export const createManifestBudget = (owner: string, repo: string): ManifestBudget => {
+  // Charge total bytes read, including data retained in parsed dependency indexes.
+  let bytesRead = 0;
+  return (bytes) => {
+    bytesRead += bytes;
+    if (bytesRead > MAX_REPOSITORY_MANIFEST_BYTES) {
+      throw new Error(`Manifest budget exceeded for ${owner}/${repo}: ${MAX_REPOSITORY_MANIFEST_BYTES} bytes`);
+    }
+  };
+};
+
 export const getFileContent = async (
-  owner: string, repo: string, path: string, ref?: string, optional = false
+  owner: string, repo: string, path: string, ref?: string, optional = false, budget?: ManifestBudget
 ): Promise<string> => {
   try {
+    budget?.(0);
     const { data } = await getOctokit().repos.getContent({
       owner, repo, path, ...(ref === undefined ? {} : { ref }),
       headers: { accept: 'application/vnd.github.raw+json' },
       request: { parseSuccessResponseBody: false },
     });
-    // Read the raw body directly so stream errors propagate to the caller.
-    return await new Response(data as unknown as ReadableStream<Uint8Array> | null).text();
+    const body = new Response((data ?? '') as unknown as ReadableStream<Uint8Array>).body!;
+    return await readManifest(body, `${owner}/${repo}/${path}`, budget);
   } catch (error) {
     if (optional && isNotFound(error)) return '';
     throw error;
+  }
+};
+
+const readManifest = async (body: ReadableStream<Uint8Array>, path: string, budget?: ManifestBudget): Promise<string> => {
+  const reader = body.getReader();
+  let content = new Uint8Array(0);
+  let bytesRead = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return new TextDecoder().decode(content.subarray(0, bytesRead));
+      const end = bytesRead + value.byteLength;
+      if (end > MAX_MANIFEST_BYTES) {
+        throw new Error(`Manifest size limit exceeded for ${path}: ${MAX_MANIFEST_BYTES} bytes`);
+      }
+      budget?.(value.byteLength);
+      if (end > content.byteLength) {
+        const expanded = new Uint8Array(Math.min(MAX_MANIFEST_BYTES, Math.max(end, content.byteLength * 2)));
+        expanded.set(content);
+        content = expanded;
+      }
+      content.set(value, bytesRead);
+      bytesRead = end;
+    }
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
   }
 };
 
