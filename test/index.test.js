@@ -94,6 +94,7 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
         if (pathname.startsWith('/users/')) {
           return Response.json(pathname.endsWith('/repos') ? [] : { type: 'User' });
         }
+        if (pathname.endsWith('/example')) return Response.json({ private: false, visibility: 'public' });
         if (pathname.endsWith('/example/branches/main')) {
           return Response.json({ commit: { sha: '${sha}', commit: { tree: { sha: 'head-tree' } } } });
         }

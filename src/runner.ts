@@ -1,4 +1,4 @@
-import { getAuthenticatedLogin, getDefaultBranchHead, listOrgRepos } from './github.js';
+import { getAuthenticatedLogin, getDefaultBranchHead, isPublicRepository, listOrgRepos } from './github.js';
 import { detectProjectTypes } from './project-type.js';
 import { checkCIStatus, checkPendingRelease } from './checker.js';
 import { createConcurrencyLimiter } from './concurrency-limiter.js';
@@ -6,12 +6,12 @@ import { buildCIFailureIssue, buildPendingReleaseIssue, closeRecoveredCIAlerts, 
 import { ORGS, type CIStatus, type Repository, type PendingIssue } from './types.js';
 
 const defaultDependencies = { listOrgRepos, detectProjectTypes, checkCIStatus, checkPendingRelease, createIssuesInBatch };
-type Dependencies = typeof defaultDependencies;
+type Dependencies = typeof defaultDependencies & { isPublicRepository?: typeof isPublicRepository };
 
 const REPO_CONCURRENCY = 8;
 
 export const runChecks = async (
-  deps: Dependencies = defaultDependencies,
+  deps: Dependencies = { ...defaultDependencies, isPublicRepository },
   autoCloseCIAlerts = process.env.AUTO_CLOSE_CI_ALERTS === 'true'
 ): Promise<void> => {
   const failures: Error[] = [];
@@ -88,6 +88,10 @@ const checkRepo = async (
   { fullName, defaultBranch: listedBranch }: Repository, deps: Dependencies, failures: Error[],
   recoveries: Map<string, NonNullable<CIStatus['recovery']>>, verifyRecovery: boolean
 ): Promise<PendingIssue[]> => {
+  if (deps.isPublicRepository && !await deps.isPublicRepository(fullName)) {
+    log('⚪', `Skipped ${fullName}: public visibility could not be confirmed`);
+    return [];
+  }
   const [owner, repo] = fullName.split('/') as [string, string];
   let head: ReturnType<typeof getDefaultBranchHead> | undefined;
   const getHead = () => head ??= getDefaultBranchHead(owner, repo, listedBranch);

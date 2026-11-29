@@ -4,6 +4,11 @@ import { getOctokit, initOctokit } from '../../dist/github.js';
 
 export const commitSha = (ref) => createHash('sha1').update(ref).digest('hex');
 
+export const publicRepository = { private: false, visibility: 'public' };
+
+export const mockPublicRepository = (tracker) =>
+  tracker.method(getOctokit().repos, 'get', async () => ({ data: publicRepository }));
+
 export const initMockOctokit = (token) => {
   initOctokit(token);
   mock.method(getOctokit().repos, 'getBranch', async ({ branch }) => ({

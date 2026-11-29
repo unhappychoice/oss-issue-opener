@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { getOctokit, initOctokit } from '../dist/github.js';
+import { mockPublicRepository } from './helpers/github.mjs';
 import { createIssuesInBatch } from '../dist/issue.js';
 
 ['ci-failure', 'pending-release'].forEach((label) => {
-  test(`ignores ${label} pull requests and skips matching issues on every page`, async () => {
+  test(`ignores ${label} pull requests and skips matching issues on every page`, async (t) => {
     initOctokit('test-token');
+    mockPublicRepository(t.mock);
     const created = [];
     const pages = [];
     getOctokit().hook.wrap('request', async (_request, options) => {

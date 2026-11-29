@@ -54,7 +54,7 @@ const setup = (t, {
     if (authError) throw authError;
     return { data: { login } };
   });
-  t.mock.method(client.repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  t.mock.method(client.repos, 'get', async () => ({ data: { default_branch: 'main', private: false, visibility: 'public' } }));
   t.mock.method(client.repos, 'getBranch', async () => {
     const head = getHead(comments.length);
     return { data: { commit: { sha: head, commit: { tree: { sha } } } } };

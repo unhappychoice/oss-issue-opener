@@ -6,8 +6,9 @@ let octokit: Octokit;
 const REQUEST_TIMEOUT_MS = 30_000;
 
 export const initOctokit = (token: string, requestTimeoutMs = REQUEST_TIMEOUT_MS): void => {
-  octokit = new Octokit({ auth: token });
-  octokit.hook.wrap('request', (request, options) => {
+  const client = new Octokit({ auth: token });
+  octokit = client;
+  client.hook.wrap('request', (request, options) => {
     const deadline = AbortSignal.timeout(requestTimeoutMs);
     const callerSignal = options.request?.signal;
     const signal = callerSignal ? AbortSignal.any([callerSignal, deadline]) : deadline;
@@ -16,11 +17,56 @@ export const initOctokit = (token: string, requestTimeoutMs = REQUEST_TIMEOUT_MS
     // Octokit can swallow body-read errors while parsing a response.
     return Promise.resolve(request(options)).finally(() => signal.throwIfAborted());
   });
+  client.hook.wrap('request', async (request, options) => {
+    const endpoint = client.request.endpoint(options);
+    if (endpoint.method !== 'GET') return request(options);
+
+    const pathname = new URL(endpoint.url).pathname;
+    // GitHub pagination links can refer to a repository by ID.
+    const source = pathname.match(/^\/(repos\/[\w.-]+\/[\w.-]+|repositories\/\d+)\/(?!issues(?:\/|$))[^/]/)?.[1];
+    if (!source) return request(options);
+
+    const [route, ...parts] = source.split('/');
+    const name = parts.join('/');
+    const checkVisibility = () => route === 'repos'
+      ? isPublicRepository(name)
+      : hasPublicVisibility(() => client.request(`GET /${source}`, visibilityOptions));
+    await requirePublicRepository(name, checkVisibility);
+    options.request = { ...options.request, redirect: 'error' };
+    const response = await request(options);
+    // Discard results if the repository stopped being public during the request.
+    await requirePublicRepository(name, checkVisibility);
+    return response;
+  });
 };
 
 export const getOctokit = (): Octokit => {
   if (!octokit) throw new Error('Octokit not initialized. Call initOctokit first.');
   return octokit;
+};
+
+export const isPublicRepository = (fullName: string): Promise<boolean> => {
+  const match = /^([\w.-]+)\/([\w.-]+)$/.exec(fullName);
+  if (!match) return Promise.resolve(false);
+  const [, owner, repo] = match;
+  return hasPublicVisibility(() => getOctokit().repos.get({ owner, repo, ...visibilityOptions }));
+};
+
+const visibilityOptions = { headers: { 'cache-control': 'no-cache' }, request: { redirect: 'error' } } as const;
+
+const hasPublicVisibility = async (
+  load: () => Promise<{ data: { visibility?: string; private: boolean } }>
+): Promise<boolean> => {
+  try {
+    const { data } = await load();
+    return data.visibility === 'public' && data.private === false;
+  } catch {
+    return false;
+  }
+};
+
+const requirePublicRepository = async (source: string, checkVisibility: () => Promise<boolean>): Promise<void> => {
+  if (!await checkVisibility()) throw new Error(`Public visibility could not be confirmed for ${source}`);
 };
 
 // Forks are excluded: their releases and CI belong to the upstream project.
@@ -513,11 +559,11 @@ export const completeIssue = async (
 
 export const updateIssueBody = async (
   owner: string, repo: string, issue_number: number,
-  revise: (issue: Awaited<ReturnType<Octokit['issues']['get']>>['data']) => string | undefined
+  revise: (issue: Awaited<ReturnType<Octokit['issues']['get']>>['data']) => string | undefined | Promise<string | undefined>
 ): Promise<boolean> => {
   const client = getOctokit();
   const params = { owner, repo, issue_number };
-  const body = revise((await client.issues.get(params)).data);
+  const body = await revise((await client.issues.get(params)).data);
   if (body === undefined) return false;
   await client.issues.update({ ...params, body });
   return true;

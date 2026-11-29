@@ -4,7 +4,7 @@ import { runChecks } from '../dist/runner.js';
 import { checkCIStatus, checkPendingRelease } from '../dist/checker.js';
 import { getOctokit, listOrgRepos } from '../dist/github.js';
 import { detectProjectTypes } from '../dist/project-type.js';
-import { commitSha, initMockOctokit, mockCommitFiles, npmLockResponse } from './helpers/github.mjs';
+import { commitSha, initMockOctokit, mockCommitFiles, mockPublicRepository, npmLockResponse } from './helpers/github.mjs';
 
 beforeEach(() => {
   mock.method(console, 'log', () => {});
@@ -791,6 +791,7 @@ test('notifies about a production bump in a 1.5 MB manifest at the compared head
     ? { data: [{ name: 'package.json' }] }
     : getContent(params));
   const manifest = '{"dependencies":{"lodash":"4.17.21"}}'.padEnd(1.5 * 1024 * 1024);
+  mockPublicRepository(mock);
   const fetchManifest = mock.method(globalThis, 'fetch', async (url, { headers }) => {
     const { pathname, searchParams } = new URL(url);
     assert.equal(pathname, '/repos/owner/repo/contents/package.json');

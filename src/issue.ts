@@ -1,4 +1,4 @@
-import { completeIssue, createIssue, getAuthenticatedLogin, getDefaultBranchHead, listOpenIssueDetails, updateIssueBody } from './github.js';
+import { completeIssue, createIssue, getAuthenticatedLogin, getDefaultBranchHead, isPublicRepository, listOpenIssueDetails, updateIssueBody } from './github.js';
 import type { CIStatus, DependencyUpdate, FailedCheck, IssueType, PendingIssue } from './types.js';
 import { ISSUE_REPO } from './types.js';
 import { normalizeRecoveryCheckKey, recoveryCheckKey } from './recovery-key.js';
@@ -76,7 +76,7 @@ export const closeRecoveredCIAlerts = async (
 
           const [owner, name] = repo.split('/') as [string, string];
           const head = await getDefaultBranchHead(owner, name);
-          return head.status === 'found' && head.head.sha === recovery.sha;
+          return head.status === 'found' && head.head.sha === recovery.sha && await isPublicRepository(repo);
         });
       if (closed) console.log(`  [closed] ${alert.title} (#${number})`);
     } catch (cause) {
@@ -250,6 +250,10 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
         continue;
       }
 
+      if (!await isPublicRepository(issue.repo)) {
+        console.log(`  [skip] ${issue.title} (public visibility could not be confirmed)`);
+        continue;
+      }
       const num = await createIssue(issueOwner, issueRepo, issue.title, issue.body, [issue.type]);
       titles.add(issue.title);
       if (issue.type === 'ci-failure') {
@@ -280,7 +284,7 @@ const reclaimItemsSpace = (visible: string, available: number): string => {
 };
 
 const recordSubsequentFailures = (number: number, issue: PendingIssue, author: string): Promise<boolean> =>
-  updateIssueBody(issueOwner, issueRepo, number, (current) => {
+  updateIssueBody(issueOwner, issueRepo, number, async (current) => {
     const recorded = recordedChecks(current, author);
     if (recorded?.repo !== issue.repo || !current.body) return undefined;
 
@@ -294,5 +298,5 @@ const recordSubsequentFailures = (number: number, issue: PendingIssue, author: s
 
     const visible = reclaimItemsSpace(bodyWithoutMarker.slice(0, -links.length), ISSUE_BODY_LIMIT - links.length - marker.length);
     const updated = visible + links + marker;
-    return updated === current.body.trimEnd() ? undefined : updated;
+    return updated !== current.body.trimEnd() && await isPublicRepository(issue.repo) ? updated : undefined;
   });

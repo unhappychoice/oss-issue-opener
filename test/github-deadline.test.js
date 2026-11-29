@@ -10,11 +10,14 @@ const sha = 'a'.repeat(40);
 test('propagates a raw manifest body read failure', async (t) => {
   const failure = new Error('Manifest stream interrupted');
   initOctokit('test-token');
-  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
-    pull(stream) {
-      stream.error(failure);
-    },
-  })));
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (new URL(url).pathname === '/repos/owner/repo') return Response.json({ private: false, visibility: 'public' });
+    return new Response(new ReadableStream({
+      pull(stream) {
+        stream.error(failure);
+      },
+    }));
+  });
 
   await assert.rejects(getFileContent('owner', 'repo', 'package.json', sha), (error) => error === failure);
 });
@@ -67,6 +70,9 @@ test('CLI reports a stalled CI page and submits findings from another repository
       }
       if (['/repos', '/releases', '/tags', '/issues'].some((suffix) => pathname.endsWith(suffix))) return Response.json([]);
       if (pathname.startsWith('/users/')) return Response.json({ type: 'User' });
+      if (['/repos/unhappychoice/stalled', '/repos/unhappychoice/completed'].includes(pathname)) {
+        return Response.json({ private: false, visibility: 'public' });
+      }
       if (pathname.endsWith('/branches/main')) {
         return Response.json({ commit: { sha: '${sha}', commit: { tree: { sha: 'tree' } } } });
       }
