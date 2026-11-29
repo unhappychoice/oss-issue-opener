@@ -119,7 +119,7 @@ test('resolves the failed check workflow when commit statuses are unavailable', 
     data: { workflow_runs: [{ check_suite_id: 200, workflow_id: 10 }] },
   }));
 
-  assert.deepEqual(await checkCIStatus('owner', 'repo', undefined, true), {
+  assert.deepEqual(await checkCIStatus('owner', 'repo', undefined, new Set()), {
     status: 'failure',
     failedChecks: [{ name: 'build', source: 'check', url: checkUrl, workflowId: 10 }],
     endpointErrors: [statusesError],
@@ -176,7 +176,7 @@ test('evaluates the same commit when the default branch advances between CI look
     { status: 'completed', conclusion: resolve(ref) === sha ? 'success' : 'failure', name: 'build' },
   ] }; });
 
-  assert.deepEqual(await checkCIStatus('owner', 'repo', undefined, true), {
+  assert.deepEqual(await checkCIStatus('owner', 'repo', undefined, new Set()), {
     status: 'success',
     failedChecks: [],
     recovery: { sha, passedChecks: [] },

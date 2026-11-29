@@ -33,7 +33,7 @@ const sha = 'a'.repeat(40);
       };
     });
 
-    assert.deepEqual(await checkCIStatus('owner', 'repo', undefined, true), {
+    assert.deepEqual(await checkCIStatus('owner', 'repo', undefined, new Set()), {
       status: state,
       failedChecks: state === 'failure'
         ? [{ name: 'status-101', url: 'https://ci.example.com/builds/101', source: 'status', publisherId: 42 }]
