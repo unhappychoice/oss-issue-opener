@@ -52,7 +52,10 @@ const collectGradleDependencies = (content: string): { coordinates: string[]; al
     /"""[\s\S]*?(?:"""|(?![\s\S]))|'''[\s\S]*?(?:'''|(?![\s\S]))|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/.source
     + '|' + /(?<=^|[;{])[^\S\r\n\u2028\u2029]*/.source
     + '(?:(' + /(?:constraints|subprojects)\s*(?:\(\s*\)\s*)?\{|testing\s*\{/.source
-    + '|' + /project\s*\(\s*(?:path\s*=\s*)?(?:'(?!:')[^'\r\n]+'|"(?!:")[^"$\r\n]+")\s*\)\s*\{/.source
+    + '|' + /project\s*\(\s*(?:path\s*=\s*)?/.source
+    + '(?:' + /'''(?!:''')(?:(?!''')[\s\S])+'''|"""(?!:""")(?:(?!""")[^$])+"""/.source
+    + '|' + /'(?!:')[^'\r\n]+'|"(?!:")[^"$\r\n]+"/.source
+    + ')' + /\s*\)\s*\{/.source
     + ')|' + /((?:implementation|api)\b)/.source + ')|[{}]',
     'gm'
   );

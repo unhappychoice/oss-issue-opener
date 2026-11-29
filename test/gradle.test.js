@@ -136,6 +136,26 @@ test('Gradle excludes subproject blocks while keeping root and shared dependenci
   });
 });
 
+test('Gradle excludes triple-quoted subproject paths and keeps root dependencies', () => {
+  const content = `project(''':fixtures''') {
+    dependencies { implementation 'org.example:fixtures:1.0' }
+  }
+  project(""":fixtures:nested""") {
+    dependencies { api(libs.fixtures.nested) }
+  }
+  project(''':''') {
+    dependencies { implementation 'org.example:root:1.0' }
+  }
+  project(""":""") {
+    dependencies { api(libs.root.core) }
+  }
+  dependencies { api 'org.example:main:1.0' }`;
+  assert.deepEqual(parseGradleDependencies(content), {
+    coordinates: ['org.example:root:1.0', 'org.example:main:1.0'],
+    aliases: ['root.core'],
+  });
+});
+
 test('Gradle collects wrapped coordinates and aliases from the same script', () => {
   const content = `dependencies {
     api enforcedPlatform(group: 'org.example', name: 'bom')
