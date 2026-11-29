@@ -94,6 +94,34 @@ for (const manifestChanged of [true, false]) {
   });
 }
 
+test('reports a malformed npm lockfile alongside confirmed source changes', async (t) => {
+  const { repos } = getOctokit();
+  const baseSha = commitSha('refs/tags/v1');
+  const headSha = commitSha('heads/main');
+  t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
+  t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  mockCommitFiles(t.mock, ['package-lock.json']);
+  t.mock.method(repos, 'compareCommits', async () => ({ data: {
+    files: [{ filename: 'package-lock.json' }, { filename: 'src/index.ts' }],
+    commits: [{ sha: 'bump', commit: { message: 'Bump runtime from 1.0.0 to 2.0.0' } }],
+  } }));
+  t.mock.method(repos, 'getContent', async ({ path, ref }) => {
+    if (path === 'package.json') return { data: JSON.stringify({ dependencies: { runtime: '^2.0.0' } }) };
+    assert.equal(path, 'package-lock.json');
+    return { data: ref === headSha ? '{"packages":' : npmLock({ runtime: '1.0.0' }) };
+  });
+
+  const { lookupErrors, ...release } = await checkPendingRelease('owner', 'repo', 'node');
+  assert.deepEqual(release, {
+    status: 'pending',
+    changedSources: ['src/index.ts'],
+    dependencyUpdates: [],
+    compareUrl: `https://github.com/owner/repo/compare/${baseSha}...${headSha}`,
+  });
+  assert.equal(lookupErrors?.length, 1);
+  assert.ok(lookupErrors[0] instanceof SyntaxError);
+});
+
 const cases = [
   ...['constructor', 'toString', 'hasOwnProperty'].flatMap((pkg) => [
     ['empty dependencies', { dependencies: {} }, pkg, false],
