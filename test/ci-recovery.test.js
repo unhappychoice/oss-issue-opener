@@ -39,7 +39,10 @@ const passedLint = { context: 'lint', state: 'success', creator: { login: 'ci-bo
 const setup = (t, {
   alerts = [alert], runs = [passedBuild], statuses = [passedLint], checksError, listError, closeError, commentError,
   persistIssues = false, workflowError, authError, login = author, existingComments = [], currentAlert = (issue) => issue, staleListing = false,
-  getHead = () => sha, beforeBodyUpdate = () => {},
+  getHead = () => sha,
+  getRuns = () => runs,
+  workflowPages = [workflows],
+  beforeBodyUpdate = () => {},
 } = {}) => {
   initOctokit('test-token');
   const client = getOctokit();
@@ -60,14 +63,15 @@ const setup = (t, {
     return { data: { commit: { sha: head, commit: { tree: { sha } } } } };
   });
   t.mock.method(client.repos, 'listCommitStatusesForRef', async () => ({ data: statuses }));
-  const workflowRuns = t.mock.method(client.actions, 'listWorkflowRunsForRepo', async (params) => {
-    assert.deepEqual(params, { owner: 'owner', repo: 'project', head_sha: sha, per_page: 100, page: 1 });
+  const workflowRuns = t.mock.method(client.actions, 'listWorkflowRunsForRepo', async ({ page, ...params }) => {
+    assert.deepEqual(params, { owner: 'owner', repo: 'project', head_sha: sha, per_page: 100 });
+    assert.ok(page >= 1 && page <= workflowPages.length);
     if (workflowError) throw workflowError;
-    return { data: { workflow_runs: workflows } };
+    return { data: { workflow_runs: workflowPages[page - 1] } };
   });
   t.mock.method(client.checks, 'listSuitesForRef', async () => ({ data: { total_count: 0 } }));
   t.mock.method(client.paginate, 'iterator', async function* () {
-    yield { data: runs };
+    yield { data: getRuns(comments.length) };
     if (checksError) throw checksError;
   });
   t.mock.method(client, 'paginate', async (endpoint, params) => {
@@ -170,6 +174,53 @@ test('closes only a matching open alert and records the checked commit once', as
 });
 
 [
+  ['a recorded check is pending before commenting', 0, [{ ...passedBuild, status: 'in_progress', conclusion: null }]],
+  ['a recorded check fails before commenting', 0, [{ ...passedBuild, conclusion: 'failure' }]],
+  ['an unrelated check fails before commenting', 0, [passedBuild, { ...otherBuild, name: 'deploy', conclusion: 'failure' }]],
+  ['a recorded check disappears before commenting', 0, []],
+  ['a recorded check fails after commenting', 1, [{ ...passedBuild, conclusion: 'failure' }]],
+  ['a recorded check is skipped after commenting', 1, [{ ...passedBuild, conclusion: 'skipped' }]],
+].forEach(([scenario, afterComments, changedRuns]) => {
+  test(`leaves the alert open on the same SHA when ${scenario}`, async (t) => {
+    let verifying = false;
+    const { run, events } = setup(t, {
+      currentAlert: (issue) => {
+        verifying = true;
+        return issue;
+      },
+      getRuns: (comments) => verifying && comments >= afterComments ? changedRuns : [passedBuild],
+    });
+    await run(true);
+    assert.deepEqual(events.map((event) => Array.isArray(event) ? event[0] : event),
+      afterComments ? ['list', 'comment'] : ['list']);
+  });
+});
+
+test('reports incomplete CI data during revalidation and skips recovery writes', async (t) => {
+  const { run, events } = setup(t, {
+    getRuns: () => {
+      if (events.length > 1) throw new Error('Check lookup unavailable');
+      return [passedBuild];
+    },
+  });
+  await assert.rejects(run(true), /Failed 1 maintenance operations/);
+  assert.deepEqual(events.map((event) => Array.isArray(event) ? event[0] : event), ['list', 'comment']);
+});
+
+test('skips the recovery comment if the branch advances while refreshing CI', async (t) => {
+  let lookups = 0;
+  const { run, events } = setup(t, {
+    getHead: () => lookups > 1 ? 'b'.repeat(40) : sha,
+    getRuns: () => {
+      lookups += 1;
+      return [passedBuild];
+    },
+  });
+  await run(true);
+  assert.deepEqual(events, ['list']);
+});
+
+[
   ['label removed', { labels: [] }],
   ['metadata removed', { body: 'Edited alert' }],
   ['repository changed', { body: buildCIFailureIssue('owner/another', checks).body }],
@@ -214,6 +265,30 @@ test('closes only a matching open alert and records the checked commit once', as
     const { run, events } = setup(t, { runs, statuses });
     await run(true);
     assert.deepEqual(events, ['list']);
+  });
+});
+
+[
+  ['skipped job from another workflow', 'build', 'skipped', workflows[2], [1, 2], true],
+  ['neutral job from another workflow', 'build', 'neutral', workflows[2], [1, 2], true],
+  ['skipped job from the same workflow', 'build', 'skipped', { ...workflows[2], workflow_id: 10 }, [1, 2], false],
+  ['skipped job with an unresolved suite', 'build', 'skipped', undefined, [1, 2], false],
+  ['skipped job with a different name', 'test', 'skipped', workflows[2], [1], true],
+].forEach(([description, name, conclusion, laterWorkflow, pages, closesAlert]) => {
+  test(`verifies recovery with a ${description} across workflow pages`, async (t) => {
+    const firstPage = Array.from({ length: 100 }, (_, index) => ({
+      check_suite_id: 1000 + index, workflow_id: 30,
+    }));
+    firstPage[0] = workflows[1];
+    const { run, events, workflowRuns } = setup(t, {
+      runs: [passedBuild, { ...otherBuild, name, conclusion }],
+      workflowPages: [firstPage, laterWorkflow ? [laterWorkflow] : []],
+    });
+    await run(true);
+    assert.deepEqual(events.map((event) => Array.isArray(event) ? event[0] : event),
+      closesAlert ? ['list', 'comment', 'close'] : ['list']);
+    const expectedPages = closesAlert ? [...pages, ...pages, ...pages] : pages;
+    assert.deepEqual(workflowRuns.mock.calls.map(({ arguments: [params] }) => params.page), expectedPages);
   });
 });
 
