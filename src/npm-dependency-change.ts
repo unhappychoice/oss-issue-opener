@@ -1,9 +1,10 @@
 import { createConcurrencyLimiter } from './concurrency-limiter.js';
-import { getFileContent } from './github.js';
+import { createManifestBudget, getFileContent } from './github.js';
 import type { DependencyUpdate } from './types.js';
 
 export const createNpmDependencyChangeChecker = (
-  owner: string, repo: string, baseSha: string, headSha: string, paths: string[]
+  owner: string, repo: string, baseSha: string, headSha: string, paths: string[],
+  budget = createManifestBudget(owner, repo)
 ) => {
   const pathSet = new Set(paths);
   const comparisons = new Map<string, Promise<(bump: DependencyUpdate) => boolean>>();
@@ -13,7 +14,7 @@ export const createNpmDependencyChangeChecker = (
     const otherLockfileChanged = relevant.some((path) => otherNodeLockfile.test(path));
     const checks = npmPaths.map((path) => {
       if (!comparisons.has(path)) {
-        const load = (ref: string) => limitDownload(() => getFileContent(owner, repo, path, ref, true))
+        const load = (ref: string) => limitDownload(() => getFileContent(owner, repo, path, ref, true, budget))
           .then(parseSnapshot);
         comparisons.set(path, Promise.all([load(baseSha), load(headSha)]).then(([base, head]) =>
           ({ pkg, to }) => {
