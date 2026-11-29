@@ -258,6 +258,46 @@ test('completes successfully when investigations and creation succeed', async ()
   assert.equal(batches[0].length, 6);
 });
 
+test('pauses a large repository listing when the scan buffer fills and resumes when a scan completes', async () => {
+  const repoCount = 5000;
+  let listed = 0;
+  let started = 0;
+  const finishFirstScan = Promise.withResolvers();
+  const finishOtherScans = Promise.withResolvers();
+  const { deps } = setup({
+    listOrgRepos: async function* (org) {
+      if (org !== 'unhappychoice') return;
+      for (let index = 0; index < repoCount; index++) {
+        listed++;
+        yield { fullName: `owner/repo-${index}` };
+      }
+    },
+    checkCIStatus: async (_owner, repo) => {
+      started++;
+      await (repo === 'repo-0' ? finishFirstScan.promise : finishOtherScans.promise);
+      return { status: 'success' };
+    },
+    checkPendingRelease: async () => ({ status: 'up-to-date' }),
+  });
+
+  const result = runChecks(deps);
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(listed, 16);
+    assert.equal(started, 8);
+
+    finishFirstScan.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(listed, 17);
+    assert.equal(started, 9);
+  } finally {
+    finishFirstScan.resolve();
+    finishOtherScans.resolve();
+    await result;
+  }
+  assert.equal(started, repoCount);
+});
+
 test('scans repositories during pagination and drains queued scans after a listing failure', async () => {
   initMockOctokit('test-token');
   const client = getOctokit();
