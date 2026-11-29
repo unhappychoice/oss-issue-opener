@@ -42,6 +42,7 @@ const setup = (t, {
   workflowPages = workflowError ? [] : [workflows],
   getHead = () => sha,
   getRuns = () => runs,
+  beforeBodyUpdate = () => {},
 } = {}) => {
   initOctokit('test-token');
   const client = getOctokit();
@@ -101,6 +102,7 @@ const setup = (t, {
   });
   t.mock.method(client.issues, 'update', async (params) => {
     if (params.body !== undefined) {
+      beforeBodyUpdate(params.issue_number);
       alerts.find(({ number }) => number === params.issue_number).body = params.body;
       events.push(['update', params]);
       return;
@@ -563,6 +565,41 @@ test('merges subsequent failures and closes only after every recorded check pass
   runs[1] = lint;
   await run(true);
   assert.equal(events.filter((event) => event[0] === 'close').length, 1);
+});
+
+test('continues updating CI alerts after an individual update fails and verifies the newly recorded check', async (t) => {
+  const initialBody = buildCIFailureIssue(repo, [checks[0]]).body;
+  const alerts = [
+    { ...alert, body: initialBody },
+    { ...alert, number: 2, title: 'Another renamed alert', body: initialBody },
+  ];
+  const lint = { ...passedBuild, name: 'lint' };
+  const runs = [passedBuild, { ...lint, conclusion: 'skipped' }];
+  const unavailable = Object.assign(new Error('Service unavailable'), { status: 503 });
+  const { run, events } = setup(t, {
+    alerts, runs, statuses: [], persistIssues: true,
+    beforeBodyUpdate: (number) => { if (number === 1) throw unavailable; },
+  });
+
+  const notification = buildCIFailureIssue(repo, [{ ...checks[0], name: lint.name }]);
+  await assert.rejects(createIssuesInBatch([notification]), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 1);
+    assert.match(error.errors[0].message, /#1\b/);
+    assert.equal(error.errors[0].cause, unavailable);
+    return true;
+  });
+  assert.equal(alerts.length, 2);
+  assert.equal(alerts[0].body, initialBody);
+  assert.deepEqual(events.filter(([type]) => type === 'update').map(([, params]) => params.issue_number), [2]);
+
+  const closedIssues = () => events.filter(([type]) => type === 'close').map(([, params]) => params.issue_number);
+  await run(true);
+  assert.deepEqual(closedIssues(), [1]);
+
+  runs[1] = lint;
+  await run(true);
+  assert.deepEqual(closedIssues(), [1, 2]);
 });
 
 test('requires the recorded publisher to recover from a subsequent status failure', async (t) => {
