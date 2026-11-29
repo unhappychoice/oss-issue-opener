@@ -151,6 +151,10 @@ changed paths at 10,000 per comparison, since a shared subtree reached under mul
 names can expand far beyond the trees actually downloaded; exceeding either cap fails the release
 investigation the same way.
 
+Dependency lookups read up to 2 MiB per manifest or lockfile response and 16 MiB
+across all such responses in a repository's release investigation. A response
+that exceeds either limit is canceled and reported as a release lookup failure.
+
 CI and release investigations run concurrently and independently for each repository. Investigation failures are
 logged with their target and cause, and scanning continues with the remaining repositories.
 Detected notifications are still submitted for batch creation before failures are reported together

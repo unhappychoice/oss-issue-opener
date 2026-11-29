@@ -3,7 +3,7 @@ import { mock, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { checkPendingRelease } from '../dist/checker.js';
 import { createDependencyChecker, isProductionDependency } from '../dist/dependency.js';
-import { getOctokit } from '../dist/github.js';
+import { getOctokit, MAX_REPOSITORY_MANIFEST_BYTES } from '../dist/github.js';
 import { commitSha, initMockOctokit, mockCommitFiles, npmLockResponse } from './helpers/github.mjs';
 
 const stubRepository = (manifests, commitMessages = []) => {
@@ -187,6 +187,21 @@ test('Ruby excludes a development bump without requesting a Gemfile in a gemspec
   } }));
   assert.deepEqual(await checkPendingRelease('owner', 'repo', 'ruby'), { status: 'up-to-date' });
   assert.deepEqual(calls.map(({ path }) => path), ['', 'example.gemspec']);
+});
+
+test('finds a runtime dependency when many gemspecs fill the repository budget', async () => {
+  const count = 32;
+  const manifestSize = MAX_REPOSITORY_MANIFEST_BYTES / count;
+  const files = Object.fromEntries(Array.from({ length: count }, (_, index) => {
+    const declaration = `spec.add_runtime_dependency "gem-${index}"\n#`;
+    return [`gem-${index}.gemspec`, declaration.padEnd(manifestSize)];
+  }));
+  const calls = stubRepository(files);
+  const check = createDependencyChecker('owner', 'repo', 'ruby');
+
+  assert.equal(await check('gem-31'), true);
+  assert.equal(await check('gem-0'), true);
+  assert.equal(calls.length, count + 1);
 });
 
 test('overlapping Ruby release scans share a gemspec download limit', async (t) => {
