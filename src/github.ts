@@ -497,9 +497,12 @@ export const compareCommits = async (
 
   const per_page = 100;
   const { data } = await repos.compareCommits({ ...endpoints, per_page, page: 1 });
-  const files = (data.files?.length ?? 0) >= 300
+  if (!data.files) {
+    throw new Error(`Cannot establish complete comparison files for ${owner}/${repo} ${baseSha}...${headSha}: missing files on page 1`);
+  }
+  const files = data.files.length >= 300
     ? await compareTrees(owner, repo, data.merge_base_commit?.commit.tree?.sha, head.treeSha)
-    : [...new Set(changedPaths(data.files ?? []))];
+    : [...new Set(changedPaths(data.files))];
 
   async function* getCommitPages(): AsyncGenerator<ComparedCommit[]> {
     let pageCommits = data.commits;
