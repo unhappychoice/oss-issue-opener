@@ -43,7 +43,11 @@ export const checkCIStatus = async (
   if (!verifyRecovery) return { status: 'success', failedChecks: [] };
 
   const candidates = results.flatMap(({ recovery }) => recovery);
-  const workflows = await loadWorkflows(owner, repo, sha, candidates.filter(({ passed }) => passed));
+  const passingJobNames = new Set(candidates
+    .filter(({ passed, workflowSuiteId }) => passed && workflowSuiteId !== undefined)
+    .map(({ context }) => context));
+  const workflows = await loadWorkflows(owner, repo, sha,
+    candidates.filter(({ context }) => passingJobNames.has(context)));
   return { status: 'success', failedChecks: [], recovery: { sha, passedChecks: collectPassedChecks(candidates, workflows) } };
 };
 
@@ -199,14 +203,12 @@ const findDependencyUpdates = async (
 
   const results: Awaited<ReturnType<typeof checkBump>>[] = [];
   const active = new Set<Promise<void>>();
-  let notifySlot: (() => void) | undefined;
   let nextIndex = 0;
+  let notifySlot: (() => void) | undefined;
   const lookupErrors: unknown[] = [];
   const schedule = (sha: string, bump: DependencyUpdate) => {
     const index = nextIndex++;
-    const task = checkBump(sha, bump).then((result) => {
-      results[index] = result;
-    }).finally(() => {
+    const task = checkBump(sha, bump).then((result) => { results[index] = result; }).finally(() => {
       active.delete(task);
       notifySlot?.();
       notifySlot = undefined;

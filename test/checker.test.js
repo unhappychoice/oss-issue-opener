@@ -503,7 +503,7 @@ test('shares the bump lookup limit across scans and holds slots across pages', a
   }
 });
 
-test('refills local lookup slots without racing the blocked bump', async (t) => {
+test('refills local lookup slots without repeatedly observing a blocked bump', async (t) => {
   stubRepository(t, 'Bump @octokit/rest from 0 to 22.0.1');
   const repos = getOctokit().repos;
   const versions = Array.from({ length: 32 }, (_, index) => String(index));
@@ -516,16 +516,14 @@ test('refills local lookup slots without racing the blocked bump', async (t) => 
   } }));
 
   const started = [];
-  const first = Promise.withResolvers();
-  const rest = Promise.withResolvers();
+  const lookups = versions.map(() => Promise.withResolvers());
   const race = t.mock.method(Promise, 'race');
   const failure = new Error('Commit files unavailable');
   t.mock.method(repos, 'getCommit', async ({ ref, page }) => {
     if (page === undefined) return { data: commitSha(ref) };
     if (page === 1) started.push(ref);
-    if (ref === '0') await first.promise;
-    else if (Number(ref) < 16) await rest.promise;
-    if (ref === '16') throw failure;
+    await lookups[Number(ref)].promise;
+    if (ref === '3') throw failure;
     return { data: { files: [{ filename: 'package-lock.json' }] } };
   });
 
@@ -533,20 +531,21 @@ test('refills local lookup slots without racing the blocked bump', async (t) => 
   try {
     await new Promise(setImmediate);
     assert.deepEqual(started, versions.slice(0, 16));
-
-    rest.resolve();
-    await new Promise(setImmediate);
-    assert.deepEqual(started, versions);
+    for (let index = 1; index <= 16; index++) {
+      lookups[index].resolve();
+      await new Promise(setImmediate);
+      assert.deepEqual(started, versions.slice(0, 16 + index));
+    }
     assert.equal(race.mock.callCount(), 0);
   } finally {
-    first.resolve();
-    rest.resolve();
-    const result = await scan;
-    assert.equal(result.status, 'pending');
-    assert.deepEqual(result.dependencyUpdates, versions.filter((from) => from !== '16')
-      .map((from) => ({ pkg: '@octokit/rest', from, to: '22.0.1' })));
-    assert.deepEqual(result.lookupErrors, [failure]);
+    lookups.forEach(({ resolve }) => resolve());
+    await scan;
   }
+  const result = await scan;
+  assert.equal(result.status, 'pending');
+  assert.deepEqual(result.dependencyUpdates, versions.filter((from) => from !== '3')
+    .map((from) => ({ pkg: '@octokit/rest', from, to: '22.0.1' })));
+  assert.deepEqual(result.lookupErrors, [failure]);
 });
 
 test('reports an incomplete release check when its only bump lookup fails', async (t) => {
