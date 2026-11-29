@@ -3,7 +3,7 @@ import { mock, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { checkPendingRelease } from '../dist/checker.js';
 import { createDependencyChecker, isProductionDependency } from '../dist/dependency.js';
-import { getOctokit } from '../dist/github.js';
+import { getOctokit, MAX_REPOSITORY_MANIFEST_BYTES } from '../dist/github.js';
 import { commitSha, initMockOctokit, mockCommitFiles, npmLockResponse } from './helpers/github.mjs';
 
 const stubRepository = (manifests, commitMessages = []) => {
@@ -36,6 +36,32 @@ const bumps = Array.from({ length: 100 }, (_, index) => ({
   pkg: ['first', 'second', 'dev'][index % 3], from: `${index}`, to: `${index + 1}`,
 }));
 const messages = bumps.map(({ pkg, from, to }) => `Bump ${pkg} from ${from} to ${to}`);
+
+test('build.gradle finds production dependencies after the first block comment closer', async () => {
+  stubRepository({
+    'build.gradle': `/* Example wildcard: build/* */
+dependencies { implementation "example:lib:1.2.3" }
+/* The star in this apparent opener also starts the closer: /*/
+dependencies { api "example:api:1.2.3" }`,
+  });
+  const check = createDependencyChecker('owner', 'repo', 'kotlin');
+
+  assert.equal(await check('example:lib'), true);
+  assert.equal(await check('example:api'), true);
+});
+
+test('build.gradle.kts ignores declarations inside nested block comments', async () => {
+  stubRepository({
+    'build.gradle.kts': `/* Outer comment /* Nested comment */
+dependencies { implementation("example:hidden:1.2.3") }
+*/
+dependencies { implementation("example:visible:1.2.3") }`,
+  });
+  const check = createDependencyChecker('owner', 'repo', 'kotlin');
+
+  assert.equal(await check('example:hidden'), false);
+  assert.equal(await check('example:visible'), true);
+});
 
 test('Gradle finds direct and catalog dependencies and reads the catalog once', async () => {
   const calls = stubRepository({
@@ -148,6 +174,21 @@ test('Ruby excludes a development bump without requesting a Gemfile in a gemspec
   } }));
   assert.deepEqual(await checkPendingRelease('owner', 'repo', 'ruby'), { status: 'up-to-date' });
   assert.deepEqual(calls.map(({ path }) => path), ['', 'example.gemspec']);
+});
+
+test('finds a runtime dependency when many gemspecs fill the repository budget', async () => {
+  const count = 32;
+  const manifestSize = MAX_REPOSITORY_MANIFEST_BYTES / count;
+  const files = Object.fromEntries(Array.from({ length: count }, (_, index) => {
+    const declaration = `spec.add_runtime_dependency "gem-${index}"\n#`;
+    return [`gem-${index}.gemspec`, declaration.padEnd(manifestSize)];
+  }));
+  const calls = stubRepository(files);
+  const check = createDependencyChecker('owner', 'repo', 'ruby');
+
+  assert.equal(await check('gem-31'), true);
+  assert.equal(await check('gem-0'), true);
+  assert.equal(calls.length, count + 1);
 });
 
 test('overlapping Ruby release scans share a gemspec download limit', async (t) => {

@@ -29,6 +29,13 @@ const cases = [
   ['multiple require blocks', 'require (\nexample.com/other v1.0.0\n)\nrequire ( // dependencies\nexample.com/library v1.0.0\n)', true],
   ['tabs and CRLF', 'require\t(\r\n\texample.com/library\tv1.0.0 // indirect\r\n)\r\n', true],
   ['quoted module', 'require "example.com/library" v1.0.0', true],
+  ['hexadecimal escape', String.raw`require "example.com\x2flibrary" v1.2.3`, true],
+  ['escaped module in a require block', 'require (\n\texample.com/other v1.0.0\n\t' +
+    String.raw`"example.com\x2flibrary" v1.2.3 // indirect` + '\n)', true],
+  ['octal escape', String.raw`require "example.com\057library" v1.0.0`, true],
+  ['short Unicode escape', String.raw`require "example.com\u002flibrary" v1.0.0`, true],
+  ['long Unicode escape', String.raw`require "example.com\U0000002flibrary" v1.0.0`, true],
+  ['escaped module name prefix', String.raw`require "example.com\x2flibrary-extra" v1.0.0`, false],
   ['empty file', '', false],
 ];
 
@@ -36,6 +43,23 @@ cases.forEach(([name, content, expected]) => {
   test(`Go production dependency: ${name}`, async () => {
     stubGoMod(content);
     assert.equal(await isProductionDependency('owner', 'repo', 'example.com/library', 'go'), expected);
+  });
+});
+
+const quotedPaths = [
+  ['UTF-8 byte escapes', String.raw`example.com/\303\xa9`, 'example.com/é', true],
+  ['quoted delimiters', String.raw`example.com/\"//\\`, 'example.com/"//\\', true],
+  ['unknown escape', String.raw`example.com\/library`, 'example.com/library', false],
+  ['out-of-range octal byte', String.raw`example.com/\457library`, 'example.com//library', false],
+  ['surrogate code point', String.raw`example.com/\uD800`, 'example.com/\uD800', false],
+  ['out-of-range code point', String.raw`example.com/\U00110000`, 'example.com/�', false],
+  ['invalid UTF-8 byte', String.raw`example.com/\xff`, 'example.com/�', false],
+];
+
+quotedPaths.forEach(([name, path, dependency, expected]) => {
+  test(`Go quoted module path: ${name}`, async () => {
+    stubGoMod(`require "${path}" v1.0.0 // indirect`);
+    assert.equal(await isProductionDependency('owner', 'repo', dependency, 'go'), expected);
   });
 });
 
@@ -53,7 +77,7 @@ const stubRelease = () => {
 [false, true].forEach((required) => {
   test(`Pending release ${required ? 'includes' : 'ignores'} a Go dependency update`, async () => {
     stubRelease();
-    stubGoMod(required ? 'require example.com/library v1.1.0' :
+    stubGoMod(required ? String.raw`require "example.com\x2flibrary" v1.1.0` :
       '// example.com/library was removed\nrequire example.com/library-extra v1.1.0');
     const result = await checkPendingRelease('owner', 'repo', 'go');
     if (!required) return assert.deepEqual(result, { status: 'up-to-date' });
