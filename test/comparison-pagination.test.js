@@ -181,16 +181,19 @@ const stubProductionDependencies = (t, repos, lookup, versions) => {
     : { data: JSON.stringify({ dependencies: after }) });
 };
 
-test('starts a first-page lookup while the next comparison page is pending and retains the update when it fails', async (t) => {
+test('preserves comparison order for out-of-order lookups when a later page fails', async (t) => {
   const repos = stubRelease(t);
   const nextPage = Promise.withResolvers();
+  const firstLookup = Promise.withResolvers();
   const failure = new Error('Comparison page failed');
-  const lookup = t.mock.fn();
-  stubProductionDependencies(t, repos, lookup, [2]);
+  const lookup = t.mock.fn(async (ref) => {
+    if (ref === 'bump-2') await firstLookup.promise;
+  });
+  stubProductionDependencies(t, repos, lookup, [2, 3]);
   const compare = t.mock.method(repos, 'compareCommits', async ({ page }) => {
     if (page === 1) return { data: {
       files: [{ filename: 'package-lock.json' }],
-      commits: [bump(2), ...commits(99)],
+      commits: [bump(2), ...commits(98), bump(3)],
     } };
     await nextPage.promise;
     throw failure;
@@ -200,12 +203,20 @@ test('starts a first-page lookup while the next comparison page is pending and r
   await setImmediate();
   const pagesRequested = compare.mock.callCount();
   const lookedUpWhilePagePending = lookup.mock.callCount();
+  const snapshotsLoadedWhileFirstLookupBlocked = repos.getContent.mock.calls
+    .filter(({ arguments: [{ path }] }) => path === 'package-lock.json').length;
   nextPage.resolve();
+  await setImmediate();
+  firstLookup.resolve();
   const result = await release;
   assert.equal(pagesRequested, 2);
-  assert.equal(lookedUpWhilePagePending, 1);
+  assert.equal(lookedUpWhilePagePending, 2);
+  assert.equal(snapshotsLoadedWhileFirstLookupBlocked, 2);
   assert.equal(result.status, 'pending');
-  assert.deepEqual(result.dependencyUpdates, [{ pkg: 'example-2', from: '1.0.0', to: '2.0.0' }]);
+  assert.deepEqual(result.dependencyUpdates, [
+    { pkg: 'example-2', from: '1.0.0', to: '2.0.0' },
+    { pkg: 'example-3', from: '1.0.0', to: '3.0.0' },
+  ]);
   assert.deepEqual(result.lookupErrors, [failure]);
 });
 

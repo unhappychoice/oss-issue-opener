@@ -209,14 +209,18 @@ const findDependencyUpdates = async (
     }
   };
 
-  const results: Awaited<ReturnType<typeof checkBump>>[] = [];
+  const results: { index: number; result: Awaited<ReturnType<typeof checkBump>> }[] = [];
   const active = new Set<Promise<void>>();
   let nextIndex = 0;
   let notifySlot: (() => void) | undefined;
   const lookupErrors: unknown[] = [];
   const schedule = (sha: string, bump: DependencyUpdate) => {
     const index = nextIndex++;
-    const task = checkBump(sha, bump).then((result) => { results[index] = result; }).finally(() => {
+    const task = checkBump(sha, bump).then((result) => {
+      if (result.updates.length || result.productionErrors.length || result.snapshotFailures.length || result.fileErrors.length) {
+        results.push({ index, result });
+      }
+    }).finally(() => {
       active.delete(task);
       notifySlot?.();
       notifySlot = undefined;
@@ -244,7 +248,7 @@ const findDependencyUpdates = async (
   const productionErrors = new Set<unknown>();
   const fileErrors: unknown[] = [];
   const snapshotFailures = new Set<PromiseRejectedResult>();
-  for (const result of results) {
+  for (const { result } of results.sort((a, b) => a.index - b.index)) {
     dependencyUpdates.push(...result.updates);
     result.productionErrors.forEach((error) => productionErrors.add(error));
     fileErrors.push(...result.fileErrors);
