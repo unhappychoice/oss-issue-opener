@@ -4,12 +4,14 @@ import { scanBlockComments } from './block-comments.js';
 const groovySlashyString = /\/(?![/*])(?:\\\/|\\(?!\/)|[^/\\])*\//;
 const groovyDollarSlashyString = /\$\/(?:\$[/$]|\$(?![/$])|\/(?!\$)|[^/$])*\/\$/;
 
-export const parseGradleDependencies = (content: string): { coordinates: string[]; aliases: string[] } =>
-  collectGradleDependencies(lexGradle(content, true));
+type GradleDialect = 'groovy' | 'kotlin';
 
-export const stripGradleComments = (content: string): string => lexGradle(content, false);
+export const parseGradleDependencies = (content: string, dialect: GradleDialect = 'kotlin'): { coordinates: string[]; aliases: string[] } =>
+  collectGradleDependencies(lexGradle(content, true, dialect));
 
-const lexGradle = (content: string, maskSlashyStrings: boolean): string => {
+export const stripGradleComments = (content: string): string => lexGradle(content, false, 'kotlin');
+
+const lexGradle = (content: string, maskSlashyStrings: boolean, dialect: GradleDialect): string => {
   const code = new RegExp(
     /\/\/[^\r\n]*|\/\*|"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/.source
     + '|' + groovyDollarSlashyString.source + '|' + /\s+|\w+|[\s\S]/.source,
@@ -27,7 +29,7 @@ const lexGradle = (content: string, maskSlashyStrings: boolean): string => {
     }
     code.lastIndex = index;
     return code.exec(content)![0];
-  }, (token, depth) => {
+  }, dialect === 'kotlin', (token, depth) => {
     const hidden = depth > 0 || token === '/*' || token.startsWith('//');
     const visible = hidden ? token.replace(/[^\r\n]/g, ' ') : token;
     if (/^\s/.test(visible)) {
