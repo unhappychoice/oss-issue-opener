@@ -1,9 +1,10 @@
 import { createConcurrencyLimiter } from './concurrency-limiter.js';
-import { getFileContent } from './github.js';
+import { createManifestBudget, getFileContent } from './github.js';
 import type { DependencyUpdate } from './types.js';
 
 export const createNpmDependencyChangeChecker = (
-  owner: string, repo: string, baseSha: string, headSha: string, paths: string[]
+  owner: string, repo: string, baseSha: string, headSha: string, paths: string[],
+  budget = createManifestBudget(owner, repo)
 ) => {
   const pathSet = new Set(paths);
   const comparisons = new Map<string, Promise<PromiseSettledResult<unknown>[]>>();
@@ -11,7 +12,7 @@ export const createNpmDependencyChangeChecker = (
     const cached = comparisons.get(path);
     if (cached) return cached;
     const snapshots = Promise.allSettled([...new Set([baseSha, headSha])].map((ref) =>
-      limitDownload(() => getFileContent(owner, repo, path, ref, true)).then(parseSnapshot)
+      limitDownload(() => getFileContent(owner, repo, path, ref, true, budget)).then(parseSnapshot)
     ));
     comparisons.set(path, snapshots);
     return snapshots;
