@@ -20,9 +20,7 @@ export const createNpmDependencyChangeChecker = (
   return async (bump: DependencyUpdate, bumpPaths: string[]) => {
     const relevant = bumpPaths.filter((path) => pathSet.has(path));
     const npmPaths = relevant.filter((path) => npmFiles.has(path));
-    if (npmPaths.length === 0) {
-      return { changed: relevant.some((path) => otherNodeLockfile.test(path)), snapshotFailures: [] };
-    }
+    const otherLockfileChanged = relevant.some((path) => otherNodeLockfile.test(path));
     const results = await Promise.all(npmPaths.map(async (path) => {
       const snapshots = await compare(path);
       const [base, head = base] = snapshots;
@@ -33,7 +31,7 @@ export const createNpmDependencyChangeChecker = (
       };
     }));
     return {
-      changed: results.some((result) => result.changed),
+      changed: otherLockfileChanged || results.some((result) => result.changed),
       snapshotFailures: results.flatMap((result) => result.snapshotFailures),
     };
   };
