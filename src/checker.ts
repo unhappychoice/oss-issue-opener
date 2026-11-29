@@ -139,7 +139,7 @@ export const checkPendingRelease = async (
   const result = await getHead();
   if (result.status !== 'found') return { status: result.status };
 
-  const { baseSha, headSha, files, getCommitPages } = await compareCommits(
+  const { baseSha, mergeBaseSha, headSha, files, getCommitPages } = await compareCommits(
     owner, repo, `refs/tags/${latestTag}`, result.head
   );
   if (files.length === 0) return { status: 'up-to-date' };
@@ -157,7 +157,7 @@ export const checkPendingRelease = async (
   const loadManifest = createNodeManifestLoader(owner, repo, headSha, budget);
   const { dependencyUpdates, lookupErrors } = await findDependencyUpdates(
     owner, repo, getCommitPages, dependencyTypes, headSha, getPinnedContents, budget, loadManifest,
-    createNpmDependencyChangeChecker(owner, repo, baseSha, headSha, files, budget, loadManifest)
+    createNpmDependencyChangeChecker(owner, repo, mergeBaseSha, headSha, files, budget, loadManifest)
   );
 
   const compareUrl = `https://github.com/${owner}/${repo}/compare/${baseSha}...${headSha}`;

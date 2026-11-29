@@ -130,10 +130,12 @@ lookup error and exits with a nonzero status after processing the batch.
    paths must identify exactly one ecosystem, and that ecosystem must have a production
    match for the package. For npm bumps, the scanner compares the package's declared
    range in `package.json` or resolved version in `package-lock.json` or
-   `npm-shrinkwrap.json` at the release baseline and comparison head, using the
-   files changed by both the bump commit and the release comparison. The head value
-   must differ from the baseline and match the bump's target version. In
-   `package.json`, a declaration with a leading `^` or `~` can also match the
+   `npm-shrinkwrap.json` at the merge base and comparison head, using the
+   files changed by both the bump commit and the release comparison. The merge base
+   is the common ancestor used by the linked three-dot diff when the histories
+   diverge, and is the release tag's commit when the tag is an ancestor of the
+   head. The head value must differ from the baseline and match the bump's target
+   version. In `package.json`, a declaration with a leading `^` or `~` can also match the
    target without that prefix. If a commit page
    omits its file list or the lookup reaches the
    3,000-file limit, the scanner records a lookup failure and still reports any
