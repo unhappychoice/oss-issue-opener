@@ -280,6 +280,34 @@ gem 'rake'`, false],
 });
 
 [
+  ['build.gradle', 'com.example:fixtures', 'up-to-date'],
+  ['build.gradle', 'com.example:runtime', 'pending'],
+  ['build.gradle.kts', 'com.example:fixtures', 'up-to-date'],
+  ['build.gradle.kts', 'com.example:runtime', 'pending'],
+].forEach(([manifest, pkg, status]) => {
+  test(`checks ${pkg} bumps in root ${manifest}`, async (t) => {
+    stubRepository(t, `Bump ${pkg} from 1.0 to 2.0`, [manifest]);
+    const script = manifest === 'build.gradle' ? `
+      project(':fixtures') { dependencies { implementation 'com.example:fixtures:2.0' } }
+      dependencies { api 'com.example:runtime:2.0' }
+    ` : `
+      project(":fixtures") { dependencies { implementation("com.example:fixtures:2.0") } }
+      dependencies { api("com.example:runtime:2.0") }
+    `;
+    t.mock.method(getOctokit().repos, 'getContent', async ({ path }) => ({
+      data: path === manifest ? script : '',
+    }));
+
+    assert.deepEqual(await checkPendingRelease('owner', 'repo', 'kotlin'), status === 'pending' ? {
+      status,
+      changedSources: [],
+      dependencyUpdates: [{ pkg, from: '1.0', to: '2.0' }],
+      compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,
+    } : { status });
+  });
+});
+
+[
   ['build.gradle.kts', 'implementation(platform("org.example:bom:1.1"))'],
   ['build.gradle.kts', 'api(enforcedPlatform("org.example:bom:1.1"))'],
   ['build.gradle', "implementation platform('org.example:bom:1.1')"],
