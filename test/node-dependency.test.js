@@ -18,14 +18,17 @@ for (const scenario of ['duplicate head read', 'baseline read', 'baseline parse'
     mockCommitFiles(t.mock, ['package.json']);
     t.mock.method(repos, 'compareCommits', async () => ({ data: {
       files: [{ filename: 'package.json' }],
-      commits: [{ sha: 'bump', commit: { message: 'Bump runtime from 1.0.0 to 2.0.0' } }],
+      commits: [
+        { sha: 'bump', commit: { message: 'Bump runtime from 1.0.0 to 2.0.0' } },
+        { sha: 'helper', commit: { message: 'Bump helper from 1.0.0 to 2.0.0' } },
+      ],
     } }));
     let headReads = 0;
     const contents = t.mock.method(repos, 'getContent', async ({ path, ref }) => {
       assert.equal(path, 'package.json');
       if (ref === headSha) {
         if (++headReads > 1) throw unavailable;
-        return { data: '{"dependencies":{"runtime":"^2.0.0"}}' };
+        return { data: '{"dependencies":{"runtime":"^2.0.0","helper":"^1.0.0"}}' };
       }
       assert.equal(ref, baseSha);
       if (scenario === 'baseline read') throw unavailable;
@@ -136,35 +139,43 @@ for (const path of ['package-lock.json', 'package.json']) {
 }
 
 for (const manifestChanged of [true, false]) {
-  test(`reports a lockfile lookup error when the npm manifest ${manifestChanged ? 'confirms a bump' : 'is unchanged'}`, async (t) => {
+  test(`reports each failed npm snapshot once when the manifest ${manifestChanged ? 'confirms a bump' : 'is unchanged'}`, async (t) => {
     const { repos } = getOctokit();
     const baseSha = commitSha('refs/tags/v1');
     const headSha = commitSha('heads/main');
-    const paths = ['package.json', 'package-lock.json'];
-    const lockError = new Error('Lockfile lookup failed');
+    const paths = ['package.json', 'package-lock.json', 'npm-shrinkwrap.json'];
+    const lockError = Object.assign(new Error('Lockfile lookup failed'), { status: 503 });
+    const failedReads = manifestChanged
+      ? [['package-lock.json', baseSha], ['package-lock.json', headSha], ['npm-shrinkwrap.json', baseSha]]
+      : [['package-lock.json', baseSha]];
     t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
     t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
     mockCommitFiles(t.mock, paths);
     t.mock.method(repos, 'compareCommits', async () => ({ data: {
       files: paths.map((filename) => ({ filename })),
-      commits: [{ sha: 'bump', commit: { message: 'Bump runtime from 1.0.0 to 2.0.0' } }],
+      commits: [
+        { sha: 'first', commit: { message: 'Bump runtime from 1.0.0 to 2.0.0' } },
+        { sha: 'second', commit: { message: 'Bump helper from 1.0.0 to 2.0.0' } },
+      ],
     } }));
-    t.mock.method(repos, 'getContent', async ({ path, ref }) => {
-      if (path === 'package-lock.json') {
-        if (ref === headSha) throw lockError;
-        return { data: npmLock({ runtime: '1.0.0' }) };
-      }
+    const contents = t.mock.method(repos, 'getContent', async ({ path, ref }) => {
+      if (failedReads.some(([file, sha]) => file === path && sha === ref)) throw lockError;
+      if (path !== 'package.json') return { data: npmLock({ runtime: '1.0.0', helper: '1.0.0' }) };
       const version = manifestChanged && ref === baseSha ? '^1.0.0' : '^2.0.0';
-      return { data: JSON.stringify({ dependencies: { runtime: version } }) };
+      return { data: JSON.stringify({ dependencies: { runtime: version, helper: '^1.0.0' } }) };
     });
 
+    const lookupErrors = failedReads.map(() => lockError);
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), manifestChanged ? {
       status: 'pending',
       changedSources: [],
       dependencyUpdates: [{ pkg: 'runtime', from: '1.0.0', to: '2.0.0' }],
       compareUrl: `https://github.com/owner/repo/compare/${baseSha}...${headSha}`,
-      lookupErrors: [lockError],
-    } : { status: 'incomplete', lookupErrors: [lockError] });
+      lookupErrors,
+    } : { status: 'incomplete', lookupErrors });
+    const lockReads = contents.mock.calls.map(({ arguments: [{ path, ref }] }) => [path, ref])
+      .filter(([path]) => path !== 'package.json');
+    assert.deepEqual(lockReads.sort(), paths.slice(1).flatMap((path) => [[path, baseSha], [path, headSha]]).sort());
   });
 }
 
