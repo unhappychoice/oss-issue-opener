@@ -239,9 +239,15 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
         for (const { title, number, user, checks } of candidates) {
           if (user !== undefined && user?.login !== author) continue;
           duplicate = true;
-          if (checks.length && await recordSubsequentFailures(number, issue, author)) {
-            updated = true;
-            console.log(`  [updated] ${title} (#${number})`);
+          if (!checks.length) continue;
+          try {
+            if (await recordSubsequentFailures(number, issue, author)) {
+              updated = true;
+              console.log(`  [updated] ${title} (#${number})`);
+            }
+          } catch (cause) {
+            failures.push(new Error(`Failed to update CI alert #${number}`, { cause }));
+            console.error(`  [failed] Updating CI alert #${number}`, cause);
           }
         }
       }
