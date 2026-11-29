@@ -6,6 +6,7 @@ import { productionGemNames } from './gemfile.js';
 import { rubyRuntimeDependencies } from './ruby.js';
 import { swiftDependencies } from './swift.js';
 import { parseGradleDependencies } from './gradle.js';
+import { decodeGoString } from './go-string.js';
 
 type DependencyChecker = (pkg: string) => Promise<boolean>;
 type ReadManifest = (path: string, optional?: boolean) => Promise<string>;
@@ -106,7 +107,7 @@ const loadKotlin: DependencyLoader = async (file, contents) => {
   const hasKotlin = files.includes('build.gradle.kts');
   const groovy = hasKotlin && !hasGroovy ? '' : await file('build.gradle', !hasGroovy);
   const content = groovy || await file('build.gradle.kts', !hasKotlin);
-  const { coordinates, aliases } = parseGradleDependencies(content);
+  const { coordinates, aliases } = parseGradleDependencies(content, groovy ? 'groovy' : 'kotlin');
   if (aliases.length > 0) {
     const catalog = await file('gradle/libs.versions.toml', true);
     coordinates.push(...gradleCatalogCoordinates(catalog, aliases));
@@ -145,14 +146,18 @@ const loadGo: DependencyLoader = async (file) => {
   const content = await file('go.mod');
   let block = '';
   const modules = content.split(/\r?\n/).flatMap((line) => {
-    const declaration = line.replace(/\/\/.*$/, '').trim();
+    const declaration = line.replace(/"(?:[^"\\]|\\.)*"|\/\/.*$/g, (token) =>
+      token.startsWith('//') ? '' : token
+    ).trim();
     if (declaration === ')') { block = ''; return []; }
     const opening = declaration.match(/^(\w+)\s*\($/);
     if (opening) { block = opening[1]; return []; }
     const requirement = block === 'require' ? declaration :
       block === '' ? declaration.match(/^require\s+(.+)$/)?.[1] ?? '' : '';
-    const module = requirement.match(/^(?:"([^"]+)"|([^\s"]+))\s+\S+$/);
-    return module ? [module[1] ?? module[2]] : [];
+    const module = requirement.match(/^(?:"((?:[^"\\]|\\.)+)"|([^\s"]+))\s+\S+$/);
+    if (!module) return [];
+    const path = module[2] ?? decodeGoString(module[1]);
+    return path === undefined ? [] : [path];
   });
   return async (pkg) => modules.includes(pkg);
 };
