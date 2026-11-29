@@ -253,6 +253,14 @@ test('detects source changes without dependency updates', async (t) => {
   ["group(:development, :production) { gem 'rack' }", true],
   ["group(:development, :test) { gem 'rack' }", false],
   ["group(:test) { source('https://rubygems.org') { gem 'rack' } }", false],
+  [`group :test do
+  mode = case ENV['MODE']
+  when 'local' then :local
+  else :ci
+  end
+  gem 'rack'
+end
+gem 'rake'`, false],
   ["gem 'rack', groups: [:development, :test]", false],
 ].forEach(([gemfile, production, pkg = 'rack']) => {
   test(`checks Ruby dependency-only updates for ${gemfile}`, async (t) => {

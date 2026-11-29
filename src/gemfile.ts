@@ -29,7 +29,7 @@ const opensAssignedConditional = (tokens: string[]): boolean => {
   return tokens.some((token, index) => {
     if (['(', '[', '{'].includes(token)) depth++;
     if ([')', ']', '}'].includes(token)) depth--;
-    return depth === 0 && tokens[index - 1] === '=' && /^(if|unless)$/.test(token);
+    return depth === 0 && tokens[index - 1] === '=' && /^(if|unless|case)$/.test(token);
   });
 };
 

@@ -118,6 +118,19 @@ test('ignores bare dependency names in Gemfile declarations', () => {
   assert.equal(isProductionGem(gemfile, 'puma'), false);
 });
 
+test('preserves test group scope across an assigned case expression', () => {
+  const gemfile = `group :test do
+  mode = case ENV['MODE']
+  when 'local' then :local
+  else :ci
+  end
+  gem 'rack'
+end
+gem 'rake'`;
+
+  assert.deepEqual(productionGemNames(gemfile), new Set(['rake']));
+});
+
 [
   ['assigned if', 'enabled = if true\n    true\n  end'],
   ['assigned unless', 'enabled = unless false\n    true\n  end'],
