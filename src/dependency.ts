@@ -1,5 +1,5 @@
 import { createConcurrencyLimiter } from './concurrency-limiter.js';
-import { getFileContent, getRepoContents } from './github.js';
+import { createManifestBudget, getFileContent, getRepoContents } from './github.js';
 import { parse } from 'smol-toml';
 import type { ProjectType } from './types.js';
 import { productionGemNames } from './gemfile.js';
@@ -19,17 +19,11 @@ export const createDependencyChecker = (
   repo: string,
   type: ProjectType | ProjectType[],
   getContents?: () => Promise<string[]>,
-  ref?: string
+  ref?: string,
+  budget = createManifestBudget(owner, repo)
 ): DependencyChecker => {
-  const files = new Map<string, Promise<string>>();
-  const file: ReadManifest = (path, optional) => {
-    if (!files.has(path)) {
-      const download = () => getFileContent(owner, repo, path, ref, optional);
-      files.set(path, path.endsWith('.gemspec') ? limitGemspecDownload(download) : download());
-    }
-    return files.get(path)!;
-  };
-  const types = Array.isArray(type) ? type : [type];
+  const file: ReadManifest = (path, optional) => getFileContent(owner, repo, path, ref, optional, budget);
+  const types = Array.isArray(type) ? [...new Set(type)] : [type];
   let checkers: Promise<DependencyChecker[]> | undefined;
   return async (pkg) => {
     checkers ??= Promise.all(types.map((type) => loaders[type](file,
@@ -53,8 +47,14 @@ const limitGemspecDownload = createConcurrencyLimiter(8);
 const loadRuby: DependencyLoader = async (file, contents) => {
   const names = await contents();
   const hasGemfile = names.includes('Gemfile');
-  const gemspecNames = names.filter((name) => name.endsWith('.gemspec'));
-  const dependencies = new Set((await Promise.all(gemspecNames.map((name) => file(name)))).flatMap(rubyRuntimeDependencies));
+  const gemspecNames = [...new Set(names.filter((name) => name.endsWith('.gemspec')))];
+  const dependencies = new Set<string>();
+  await Promise.all(gemspecNames.map((name) => limitGemspecDownload(async () => {
+    for (const dependency of rubyRuntimeDependencies(await file(name))) {
+      // Copy names so a substring cannot keep the whole gemspec alive.
+      dependencies.add(Buffer.from(dependency, 'utf16le').toString('utf16le'));
+    }
+  })));
   let gemfileDependencies: Promise<ReadonlySet<string>> | undefined;
   return async (pkg) => {
     if (dependencies.has(pkg)) return true;
