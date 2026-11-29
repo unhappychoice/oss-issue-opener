@@ -39,6 +39,7 @@ const passedLint = { context: 'lint', state: 'success', creator: { login: 'ci-bo
 const setup = (t, {
   alerts = [alert], runs = [passedBuild], statuses = [passedLint], checksError, listError, closeError, commentError,
   persistIssues = false, workflowError, authError, login = author, existingComments = [], currentAlert = (issue) => issue, staleListing = false,
+  workflowPages = workflowError ? [] : [workflows],
   getHead = () => sha,
 } = {}) => {
   initOctokit('test-token');
@@ -61,9 +62,11 @@ const setup = (t, {
   });
   t.mock.method(client.repos, 'listCommitStatusesForRef', async () => ({ data: statuses }));
   const workflowRuns = t.mock.method(client.actions, 'listWorkflowRunsForRepo', async (params) => {
-    assert.deepEqual(params, { owner: 'owner', repo: 'project', head_sha: sha, per_page: 100, page: 1 });
-    if (workflowError) throw workflowError;
-    return { data: { workflow_runs: workflows } };
+    const { page, ...query } = params;
+    assert.deepEqual(query, { owner: 'owner', repo: 'project', head_sha: sha, per_page: 100 });
+    const workflow_runs = workflowPages[page - 1];
+    if (!workflow_runs) throw workflowError ?? new Error(`Unexpected workflow page ${page}`);
+    return { data: { workflow_runs } };
   });
   t.mock.method(client.checks, 'listSuitesForRef', async () => ({ data: { total_count: 0 } }));
   t.mock.method(client.paginate, 'iterator', async function* () {
@@ -295,6 +298,27 @@ test('leaves an alert open when workflow identity lookup fails', async (t) => {
   const { run, events } = setup(t, { workflowError: new Error('Workflow runs unavailable') });
   await run(true);
   assert.deepEqual(events, ['list']);
+});
+
+test('closes only alerts with all workflow identities resolved before a later page fails', async (t) => {
+  const unresolvedAlert = {
+    ...alert, number: 2,
+    body: buildCIFailureIssue(repo, [...checks, { ...checks[0], workflowId: 20 }]).body,
+  };
+  const firstPage = Array.from({ length: 100 }, (_, index) =>
+    ({ check_suite_id: 101 + index, workflow_id: 10 }));
+  const { run, events, workflowRuns } = setup(t, {
+    alerts: [alert, unresolvedAlert], runs: [passedBuild, otherBuild],
+    workflowPages: [firstPage], workflowError: new Error('Later workflow page unavailable'),
+  });
+  await run(true);
+  assert.deepEqual(workflowRuns.mock.calls.map(({ arguments: [params] }) => params.page), [1, 2]);
+  const issue = { owner: issueOwner, repo: 'oss-issue-opener', issue_number: 1 };
+  assert.deepEqual(events, [
+    'list',
+    ['comment', { ...issue, body: recoveryComment }],
+    ['close', { ...issue, state: 'closed', state_reason: 'completed' }],
+  ]);
 });
 
 test('leaves alerts open when a recorded check has no workflow identity', async (t) => {

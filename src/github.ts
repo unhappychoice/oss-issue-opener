@@ -255,11 +255,10 @@ export async function listWorkflowIds(
       }
       if (workflow_runs.length < 100 || resolved()) break;
     }
-    return workflows;
   } catch {
-    // Workflow identity is required for recovery but optional for failure reporting.
-    return new Map();
+    // Keep verified mappings from earlier pages. Unresolved suites cannot contribute recovery keys.
   }
+  return workflows;
 }
 
 async function* listCheckRunPages(owner: string, repo: string, ref: string) {
