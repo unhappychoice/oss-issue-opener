@@ -111,6 +111,31 @@ test('Gradle excludes Groovy DSL JVM test suite dependencies, including the buil
   assert.deepEqual(parseGradleDependencies(content).coordinates, ['org.example:main:1.0', 'org.example:core:1.0']);
 });
 
+test('Gradle excludes subproject blocks while keeping root and shared dependencies', () => {
+  const content = `allprojects {
+    project /* path */ (
+      path = ":fixtures:nested"
+    ) {
+      dependencies {
+        implementation(libs.fixtures.core) { because("}") }
+        api("org.example:fixtures:2.0")
+      }
+    }
+    subprojects { dependencies { api(libs.shared.children) } }
+    dependencies { implementation(libs.shared.runtime) }
+  }
+  project(':') { dependencies { api('org.example:root:1.0') } }
+  project('fixtures') { dependencies { api('org.example:relative:1.0') } }
+  dependencies {
+    implementation(project(":fixtures"))
+    api("org.example:main:1.0")
+  }`;
+  assert.deepEqual(parseGradleDependencies(content), {
+    coordinates: ['org.example:root:1.0', 'org.example:main:1.0'],
+    aliases: ['shared.runtime'],
+  });
+});
+
 test('Gradle collects wrapped coordinates and aliases from the same script', () => {
   const content = `dependencies {
     api enforcedPlatform(group: 'org.example', name: 'bom')
