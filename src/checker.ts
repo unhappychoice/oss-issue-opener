@@ -196,12 +196,12 @@ const findDependencyUpdates = async (
       const attribution = productionTypes.length > 0
         ? await attributeBump(owner, repo, sha, productionTypes)
         : undefined;
-      const { changed, errors } = attribution?.type === 'node'
+      const { changed, snapshotFailures } = attribution?.type === 'node'
         ? await hasNpmChange(bump, attribution.paths)
-        : { changed: attribution !== undefined, errors: [] };
-      return { updates: changed ? [bump] : [], productionErrors, fileErrors: errors };
+        : { changed: attribution !== undefined, snapshotFailures: [] };
+      return { updates: changed ? [bump] : [], productionErrors, snapshotFailures, fileErrors: [] };
     } catch (error) {
-      return { updates: [], productionErrors, fileErrors: [error] };
+      return { updates: [], productionErrors, snapshotFailures: [], fileErrors: [error] };
     }
   };
 
@@ -239,10 +239,16 @@ const findDependencyUpdates = async (
   const dependencyUpdates: DependencyUpdate[] = [];
   const productionErrors = new Set<unknown>();
   const fileErrors: unknown[] = [];
+  const snapshotFailures = new Set<PromiseRejectedResult>();
   for (const result of results) {
     dependencyUpdates.push(...result.updates);
     result.productionErrors.forEach((error) => productionErrors.add(error));
     fileErrors.push(...result.fileErrors);
+    for (const failure of result.snapshotFailures) {
+      if (snapshotFailures.has(failure)) continue;
+      snapshotFailures.add(failure);
+      fileErrors.push(failure.reason);
+    }
   }
   return { dependencyUpdates, lookupErrors: [...lookupErrors, ...productionErrors, ...fileErrors] };
 };
