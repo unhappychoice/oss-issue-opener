@@ -198,14 +198,20 @@ const findDependencyUpdates = async (
   };
 
   const results: Awaited<ReturnType<typeof checkBump>>[] = [];
-  const active = new Map<number, Promise<void>>();
+  const active = new Set<Promise<void>>();
+  let notifySlot: (() => void) | undefined;
   let nextIndex = 0;
   const lookupErrors: unknown[] = [];
   const schedule = (sha: string, bump: DependencyUpdate) => {
     const index = nextIndex++;
-    const task = checkBump(sha, bump).then((result) => { results[index] = result; });
-    active.set(index, task);
-    task.finally(() => active.delete(index));
+    const task = checkBump(sha, bump).then((result) => {
+      results[index] = result;
+    }).finally(() => {
+      active.delete(task);
+      notifySlot?.();
+      notifySlot = undefined;
+    });
+    active.add(task);
   };
 
   try {
@@ -213,14 +219,16 @@ const findDependencyUpdates = async (
       for (const { sha, message } of page) {
         const bump = parseBumpCommit(message);
         if (!bump) continue;
-        if (active.size >= commitFileLookupCapacity) await Promise.race(active.values());
+        if (active.size >= commitFileLookupCapacity) {
+          await new Promise<void>((resolve) => { notifySlot = resolve; });
+        }
         schedule(sha, bump);
       }
     }
   } catch (error) {
     lookupErrors.push(error);
   }
-  await Promise.all(active.values());
+  await Promise.all(active);
 
   const dependencyUpdates: DependencyUpdate[] = [];
   const productionErrors = new Set<unknown>();
