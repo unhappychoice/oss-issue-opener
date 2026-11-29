@@ -1,15 +1,18 @@
 const comment = /\/\*|\*\/|[^*/]+|[*/]/gy;
+const nonNestingComment = /\*\/|[^*]+|\*/gy;
 
 export const scanBlockComments = (
   content: string,
   code: (index: number) => string,
+  nested: boolean,
   onToken: (token: string, depth: number) => void
 ): void => {
+  const commentTokens = nested ? comment : nonNestingComment;
   let depth = 0;
   let index = 0;
   while (index < content.length) {
-    comment.lastIndex = index;
-    const token = depth > 0 ? comment.exec(content)![0] : code(index);
+    commentTokens.lastIndex = index;
+    const token = depth > 0 ? commentTokens.exec(content)![0] : code(index);
     index += token.length;
     onToken(token, depth);
     if (token === '/*') depth++;
