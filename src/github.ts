@@ -121,7 +121,10 @@ export const getFileContent = async (
       request: { parseSuccessResponseBody: false },
     });
     const body = new Response((data ?? '') as unknown as ReadableStream<Uint8Array>).body!;
-    return await readManifest(body, `${owner}/${repo}/${path}`, budget);
+    const source = `${owner}/${repo}`;
+    const content = await readManifest(body, `${source}/${path}`, budget);
+    await requirePublicRepository(source, () => isPublicRepository(source));
+    return content;
   } catch (error) {
     if (optional && isNotFound(error)) return '';
     throw error;

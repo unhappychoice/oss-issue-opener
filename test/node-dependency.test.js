@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { checkPendingRelease } from '../dist/checker.js';
 import { isProductionDependency } from '../dist/dependency.js';
 import { getOctokit, MAX_MANIFEST_BYTES, MAX_REPOSITORY_MANIFEST_BYTES } from '../dist/github.js';
-import { commitSha, initMockOctokit, mockCommitFiles, npmLock, npmLockResponse } from './helpers/github.mjs';
+import { commitSha, initMockOctokit, mockCommitFiles, npmLock, npmLockResponse, publicRepository } from './helpers/github.mjs';
 
 initMockOctokit('test-token');
 
@@ -14,7 +14,7 @@ for (const scenario of ['duplicate head read', 'baseline read', 'baseline parse'
     const headSha = commitSha('heads/main');
     const unavailable = Object.assign(new Error('package.json HTTP 503'), { status: 503 });
     t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-    t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+    t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
     mockCommitFiles(t.mock, ['package.json']);
     t.mock.method(repos, 'compareCommits', async () => ({ data: {
       files: [{ filename: 'package.json' }],
@@ -61,7 +61,7 @@ test('charges both pinned Node manifests to the shared repository budget', async
   const gemspecs = Array.from({ length: gemspecCount }, (_, index) => `gem-${index}.gemspec`);
   const gemspec = '#'.padEnd(MAX_MANIFEST_BYTES);
   t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-  t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   mockCommitFiles(t.mock, ['package.json']);
   t.mock.method(repos, 'compareCommits', async () => ({ data: {
     files: [{ filename: 'package.json' }, { filename: 'Gemfile.lock' }],
@@ -89,7 +89,7 @@ for (const lockfile of ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'])
     const headSha = commitSha('heads/main');
     const paths = ['package.json', lockfile];
     t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-    t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+    t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
     mockCommitFiles(t.mock, paths);
     t.mock.method(repos, 'compareCommits', async () => ({ data: {
       files: paths.map((filename) => ({ filename })),
@@ -118,7 +118,7 @@ for (const path of ['package-lock.json', 'package.json']) {
     const { repos } = getOctokit();
     const baseSha = commitSha('refs/tags/v1');
     t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-    t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+    t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
     mockCommitFiles(t.mock, [path]);
     t.mock.method(repos, 'compareCommits', async () => ({ data: {
       files: [{ filename: path }],
@@ -149,7 +149,7 @@ for (const manifestChanged of [true, false]) {
       ? [['package-lock.json', baseSha], ['package-lock.json', headSha], ['npm-shrinkwrap.json', baseSha]]
       : [['package-lock.json', baseSha]];
     t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-    t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+    t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
     mockCommitFiles(t.mock, paths);
     t.mock.method(repos, 'compareCommits', async () => ({ data: {
       files: paths.map((filename) => ({ filename })),
@@ -184,7 +184,7 @@ test('reports a malformed npm lockfile alongside confirmed source changes', asyn
   const baseSha = commitSha('refs/tags/v1');
   const headSha = commitSha('heads/main');
   t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-  t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   mockCommitFiles(t.mock, ['package-lock.json']);
   t.mock.method(repos, 'compareCommits', async () => ({ data: {
     files: [{ filename: 'package-lock.json' }, { filename: 'src/index.ts' }],
@@ -230,7 +230,7 @@ cases.forEach(([name, manifest, pkg, expected]) => {
       ? npmLockResponse(ref, 'v1', { [pkg]: '1.0.0' }, { [pkg]: '2.0.0' })
       : { data: JSON.stringify(manifest) });
     t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-    t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+    t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
     mockCommitFiles(t.mock, ['package-lock.json']);
     t.mock.method(repos, 'compareCommits', async () => ({ data: {
       files: [{ filename: 'package-lock.json' }],
@@ -249,7 +249,7 @@ cases.forEach(([name, manifest, pkg, expected]) => {
 test('ignores a reverted production bump in package-lock.json when an unrelated yarn.lock change is also present', async (t) => {
   const { repos } = getOctokit();
   t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-  t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   mockCommitFiles(t.mock, ['package-lock.json']);
   t.mock.method(repos, 'compareCommits', async () => ({ data: {
     files: [{ filename: 'package-lock.json' }, { filename: 'yarn.lock' }],
@@ -276,7 +276,7 @@ for (const [lockfile, lockVersion, survivingProduction] of [
     const surviving = survivingProduction ? '@scope/runtime' : 'tool';
     const message = 'Bump lib from 1.0.0 to 1.1.0';
     t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-    t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+    t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
     mockCommitFiles(t.mock, [lockfile]);
     t.mock.method(repos, 'compareCommits', async () => ({ data: {
       files: [{ filename: lockfile }],

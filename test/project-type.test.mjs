@@ -4,7 +4,7 @@ import { checkPendingRelease } from '../dist/checker.js';
 import { isProductionDependency } from '../dist/dependency.js';
 import { getOctokit, getRepoContents } from '../dist/github.js';
 import { detectProjectTypes } from '../dist/project-type.js';
-import { commitSha, initMockOctokit, mockCommitFiles } from './helpers/github.mjs';
+import { commitSha, initMockOctokit, mockCommitFiles, publicRepository } from './helpers/github.mjs';
 
 const owner = 'example';
 const repo = 'gemfile-only';
@@ -34,7 +34,7 @@ const mockReleaseComparison = (files, commitMessages = [], bumpPaths = files) =>
     data: [{ tag_name: 'v1.0.0' }],
   }));
   mock.method(getOctokit().repos, 'get', async () => ({
-    data: { default_branch: 'main' },
+    data: { ...publicRepository, default_branch: 'main' },
   }));
   mockCommitFiles(mock, bumpPaths);
   mock.method(getOctokit().repos, 'compareCommits', async () => ({

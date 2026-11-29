@@ -4,7 +4,7 @@ import { runChecks } from '../dist/runner.js';
 import { checkCIStatus, checkPendingRelease } from '../dist/checker.js';
 import { getOctokit, listOrgRepos, MAX_MANIFEST_BYTES, MAX_REPOSITORY_MANIFEST_BYTES } from '../dist/github.js';
 import { detectProjectTypes } from '../dist/project-type.js';
-import { commitSha, initMockOctokit, mockCommitFiles, mockPublicRepository, npmLockResponse } from './helpers/github.mjs';
+import { commitSha, initMockOctokit, mockCommitFiles, mockPublicRepository, npmLockResponse, publicRepository } from './helpers/github.mjs';
 
 beforeEach(() => {
   mock.method(console, 'log', () => {});
@@ -519,7 +519,7 @@ test('shares default branch heads per repository and refreshes them on each scan
 
 test('submits unrelated alerts when gemspecs exceed the repository manifest budget', async () => {
   const repos = stubInvestigations();
-  mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   const countAtLimit = MAX_REPOSITORY_MANIFEST_BYTES / MAX_MANIFEST_BYTES;
   const names = Array.from({ length: countAtLimit * 4 }, (_, index) => ({ name: `gem-${index}.gemspec` }));
   const chunk = new TextEncoder().encode('#'.padEnd(MAX_MANIFEST_BYTES));
@@ -948,7 +948,7 @@ test('notifies about a production bump in a 1.5 MB manifest at the compared head
 test('reuses one root listing per repository after finding a tag baseline', async () => {
   const repos = stubInvestigations([]);
   const tags = mock.method(repos, 'listTags', async () => ({ data: [{ name: 'v1' }] }));
-  mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   mockCommitFiles(mock, ['Gemfile.lock']);
   mock.method(repos, 'compareCommits', async () => ({ data: {
     files: [{ filename: 'Gemfile.lock' }],

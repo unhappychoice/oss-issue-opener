@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers/promises';
 import { checkPendingRelease } from '../dist/checker.js';
 import { createDependencyChecker, isProductionDependency } from '../dist/dependency.js';
 import { getOctokit, MAX_REPOSITORY_MANIFEST_BYTES } from '../dist/github.js';
-import { commitSha, initMockOctokit, mockCommitFiles, npmLockResponse } from './helpers/github.mjs';
+import { commitSha, initMockOctokit, mockCommitFiles, npmLockResponse, publicRepository } from './helpers/github.mjs';
 
 const stubRepository = (manifests, commitMessages = []) => {
   initMockOctokit('test');
@@ -21,7 +21,7 @@ const stubRepository = (manifests, commitMessages = []) => {
         content };
     },
     listReleases: async () => ({ data: [{ tag_name: 'v1' }] }),
-    get: async () => ({ data: { default_branch: 'main' } }),
+    get: async () => ({ data: { ...publicRepository, default_branch: 'main' } }),
     compareCommits: async ({ page, per_page }) => ({ data: {
       files: [{ filename: 'src/main.ts' }, { filename: 'package-lock.json' }],
       commits: commitMessages.slice((page - 1) * per_page, page * per_page)

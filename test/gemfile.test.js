@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isProductionGem, productionGemNames } from '../dist/gemfile.js';
 import { isProductionDependency } from '../dist/dependency.js';
-import { getOctokit, initOctokit } from '../dist/github.js';
+import { getOctokit } from '../dist/github.js';
 import { gemfileTokens } from '../dist/gemfile-tokens.js';
+import { initMockOctokit } from './helpers/github.mjs';
 
-initOctokit('test-token');
+initMockOctokit('test-token');
 
 test('tokenizes consecutive bare puts regexp arguments', () => {
   const count = 2000;

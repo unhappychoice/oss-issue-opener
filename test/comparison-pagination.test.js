@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers/promises';
 import { checkPendingRelease } from '../dist/checker.js';
 import { compareCommits, getCommitFiles, getOctokit } from '../dist/github.js';
 import { buildPendingReleaseIssue } from '../dist/issue.js';
-import { commitSha, initMockOctokit, mockCommitFiles, npmLockResponse } from './helpers/github.mjs';
+import { commitSha, initMockOctokit, mockCommitFiles, npmLockResponse, publicRepository } from './helpers/github.mjs';
 
 beforeEach(() => initMockOctokit('test-token'));
 
@@ -16,7 +16,7 @@ const commits = (count) => Array.from({ length: count }, (_, index) => ({
 const stubRelease = (t) => {
   const repos = getOctokit().repos;
   t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-  t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   return repos;
 };
 

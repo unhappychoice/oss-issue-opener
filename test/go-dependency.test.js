@@ -3,7 +3,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import { checkPendingRelease } from '../dist/checker.js';
 import { isProductionDependency } from '../dist/dependency.js';
 import { getOctokit } from '../dist/github.js';
-import { initMockOctokit, mockCommitFiles } from './helpers/github.mjs';
+import { initMockOctokit, mockCommitFiles, publicRepository } from './helpers/github.mjs';
 
 beforeEach(() => initMockOctokit('test-token'));
 afterEach(() => mock.restoreAll());
@@ -66,7 +66,7 @@ quotedPaths.forEach(([name, path, dependency, expected]) => {
 const stubRelease = () => {
   const repos = getOctokit().repos;
   mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1.0.0' }] }));
-  mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   mockCommitFiles(mock, ['go.mod', 'go.sum']);
   mock.method(repos, 'compareCommits', async () => ({ data: {
     files: [{ filename: 'go.mod' }, { filename: 'go.sum' }],

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { getOctokit, initOctokit, isPublicRepository } from '../dist/github.js';
+import { getFileContent, getOctokit, initOctokit, isPublicRepository } from '../dist/github.js';
 import { runChecks } from '../dist/runner.js';
 import { publicRepository } from './helpers/github.mjs';
 
@@ -98,6 +98,38 @@ test('rejects invalid source repository names before making a request', async ()
     assert.equal(await isPublicRepository(name), false);
   }
 });
+
+for (const visibility of ['private', 'unavailable']) {
+  test(`discards a manifest when its repository becomes ${visibility} during the body read`, async (t) => {
+    let bodyFinished = false;
+    let visibilityChecks = 0;
+    initOctokit('test-token');
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      const { pathname } = new URL(url);
+      if (pathname === sourcePath) {
+        visibilityChecks++;
+        if (!bodyFinished) return Response.json(publicRepository);
+        return visibility === 'private'
+          ? Response.json({ private: true, visibility })
+          : Response.json({ message: 'Unavailable' }, { status: 503 });
+      }
+      assert.equal(pathname, `${sourcePath}/contents/package.json`);
+      return new Response(new ReadableStream({
+        pull(stream) {
+          assert.equal(visibilityChecks, 2);
+          stream.enqueue(new TextEncoder().encode('{"dependencies":{"example":"1.0.0"}}'));
+          bodyFinished = true;
+          stream.close();
+        },
+      }, { highWaterMark: 0 }));
+    });
+
+    await assert.rejects(getFileContent('unhappychoice', 'source', 'package.json', head, true), {
+      message: `Public visibility could not be confirmed for ${fullName}`,
+    });
+    assert.equal(visibilityChecks, 3);
+  });
+}
 
 test('rechecks visibility on a source pagination route addressed by repository ID', async (t) => {
   const path = '/repositories/42/commits/head/check-runs';
