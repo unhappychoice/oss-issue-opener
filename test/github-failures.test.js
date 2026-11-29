@@ -6,11 +6,10 @@ import {
   getOctokit, listOpenIssues, listWorkflowIds,
 } from '../dist/github.js';
 import { buildCIFailureIssue, buildPendingReleaseIssue, createIssuesInBatch } from '../dist/issue.js';
-import { initMockOctokit } from './helpers/github.mjs';
+import { initMockOctokit, mockCheckRunIterator } from './helpers/github.mjs';
 
 beforeEach(() => {
   initMockOctokit('test-token');
-  mock.method(getOctokit().checks, 'listSuitesForRef', async () => ({ data: { total_count: 0 } }));
   mock.method(console, 'log', () => {});
   mock.method(console, 'error', () => {});
 });
@@ -85,13 +84,13 @@ for (const status of [404, 503]) {
 
 test('preserves the request error when check runs retrieval fails', async () => {
   const failure = new Error('HTTP 503');
-  const request = mock.method(getOctokit().paginate, 'iterator', () => {
+  const request = mockCheckRunIterator(mock, () => {
     throw failure;
   });
 
   await assert.rejects(Array.fromAsync(getCheckRuns('owner', 'repo', 'main')), (error) => error === failure);
-  assert.equal(request.mock.callCount(), 1);
-  assert.deepEqual(request.mock.calls[0].arguments, [
+  assert.equal(request.mock.callCount(), 2);
+  assert.deepEqual(request.mock.calls[1].arguments, [
     getOctokit().checks.listForRef, { owner: 'owner', repo: 'repo', ref: 'main', per_page: 100 },
   ]);
 });
@@ -101,7 +100,7 @@ test('reports no-ci and no-tag after successful empty reads', async () => {
   mock.method(client.repos, 'getBranch', async () => ({ data: { commit: { sha: 'a'.repeat(40), commit: { tree: { sha: 'head-tree' } } } } }));
   mock.method(client.repos, 'get', async () => ({ data: { default_branch: 'main' } }));
   mock.method(client.repos, 'listCommitStatusesForRef', async () => ({ data: [] }));
-  mock.method(client.paginate, 'iterator', async function* () { yield { data: [] }; });
+  mockCheckRunIterator(mock, async function* () { yield { data: [] }; });
   mock.method(client.repos, 'listReleases', async () => ({ data: [] }));
   mock.method(client.repos, 'listTags', async () => ({ data: [] }));
 

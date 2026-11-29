@@ -265,15 +265,18 @@ export async function listWorkflowIds(
 async function* listCheckRunPages(owner: string, repo: string, ref: string) {
   const client = getOctokit();
   const params = { owner, repo, ref, per_page: 100 };
-  const { data } = await client.checks.listSuitesForRef({ ...params, per_page: 1 });
-  if (data.total_count <= 1000) {
+  const suitePages = client.paginate.iterator(client.checks.listSuitesForRef, params)[Symbol.asyncIterator]();
+  let page = await suitePages.next();
+  const totalCount = page.value?.data.total_count;
+  if (totalCount === undefined) throw new Error('Check suite count unavailable');
+  if (totalCount <= 1000) {
     for await (const { data: runs } of client.paginate.iterator(client.checks.listForRef, params)) yield runs;
     return;
   }
 
   let failure: { error: unknown } | undefined;
-  for await (const { data: suites } of client.paginate.iterator(client.checks.listSuitesForRef, params)) {
-    const lookups = suites.map(({ id }) => loadCheckSuite(client, owner, repo, id));
+  for (; !page.done; page = await suitePages.next()) {
+    const lookups = page.value.data.map(({ id }) => loadCheckSuite(client, owner, repo, id));
     for (let start = 0; start < lookups.length; start += CHECK_SUITE_CONCURRENCY) {
       const results = await Promise.all(lookups.slice(start, start + CHECK_SUITE_CONCURRENCY));
       for (const { pages } of results) yield* pages;

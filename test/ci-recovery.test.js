@@ -4,6 +4,7 @@ import { checkCIStatus } from '../dist/checker.js';
 import { getOctokit, initOctokit } from '../dist/github.js';
 import { buildCIFailureIssue, createIssuesInBatch } from '../dist/issue.js';
 import { runChecks } from '../dist/runner.js';
+import { mockCheckRunIterator } from './helpers/github.mjs';
 
 const repo = 'owner/project';
 const issueOwner = 'unhappychoice';
@@ -65,8 +66,7 @@ const setup = (t, {
     if (workflowError) throw workflowError;
     return { data: { workflow_runs: workflows } };
   });
-  t.mock.method(client.checks, 'listSuitesForRef', async () => ({ data: { total_count: 0 } }));
-  t.mock.method(client.paginate, 'iterator', async function* () {
+  mockCheckRunIterator(t.mock, async function* () {
     yield { data: runs };
     if (checksError) throw checksError;
   });

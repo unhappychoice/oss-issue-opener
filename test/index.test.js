@@ -128,7 +128,7 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
               .slice(0, Number(searchParams.get('per_page')));
             return respond({ total_count: 1001, check_suites: checkSuites });
           }
-          return Response.json({ total_count: 0, check_suites: [] });
+          return respond({ total_count: 0, check_suites: [] });
         }
         if (endpoint === 'check-suite' && pathname.endsWith('/example/check-suites/1/check-runs')) {
           return Response.json({ message: 'CI page unavailable' }, { status: 503 });
