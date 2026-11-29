@@ -37,6 +37,32 @@ const bumps = Array.from({ length: 100 }, (_, index) => ({
 }));
 const messages = bumps.map(({ pkg, from, to }) => `Bump ${pkg} from ${from} to ${to}`);
 
+test('build.gradle finds production dependencies after the first block comment closer', async () => {
+  stubRepository({
+    'build.gradle': `/* Example wildcard: build/* */
+dependencies { implementation "example:lib:1.2.3" }
+/* The star in this apparent opener also starts the closer: /*/
+dependencies { api "example:api:1.2.3" }`,
+  });
+  const check = createDependencyChecker('owner', 'repo', 'kotlin');
+
+  assert.equal(await check('example:lib'), true);
+  assert.equal(await check('example:api'), true);
+});
+
+test('build.gradle.kts ignores declarations inside nested block comments', async () => {
+  stubRepository({
+    'build.gradle.kts': `/* Outer comment /* Nested comment */
+dependencies { implementation("example:hidden:1.2.3") }
+*/
+dependencies { implementation("example:visible:1.2.3") }`,
+  });
+  const check = createDependencyChecker('owner', 'repo', 'kotlin');
+
+  assert.equal(await check('example:hidden'), false);
+  assert.equal(await check('example:visible'), true);
+});
+
 test('Gradle finds direct and catalog dependencies and reads the catalog once', async () => {
   const calls = stubRepository({
     'build.gradle': `dependencies {

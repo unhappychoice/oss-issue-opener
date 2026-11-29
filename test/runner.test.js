@@ -675,7 +675,10 @@ for (const directMatch of [true, false]) {
       assert.equal(path, filename);
       return { data: directMatch
         ? 'dependencies { implementation("com.example:runtime:1.1"); implementation(libs.helper) }'
-        : 'dependencies { implementation(libs.runtime) }' };
+        : `/* Outer comment /* Nested comment */
+dependencies { implementation("com.example:runtime:2.0") }
+*/
+dependencies { implementation(libs.runtime) }` };
     });
     const { deps, batches } = setup({
       listOrgRepos: async function* (org) {
