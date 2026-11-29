@@ -9,6 +9,7 @@ const defaultDependencies = { listOrgRepos, detectProjectTypes, checkCIStatus, c
 type Dependencies = typeof defaultDependencies;
 
 const REPO_CONCURRENCY = 8;
+const REPO_SCAN_BUFFER = REPO_CONCURRENCY * 2;
 
 export const runChecks = async (
   deps: Dependencies = defaultDependencies,
@@ -30,18 +31,33 @@ export const runChecks = async (
     console.log(`\n━━━ Organization: ${org} ━━━`);
 
     const scan = createConcurrencyLimiter(REPO_CONCURRENCY);
-    const scans: Promise<PendingIssue[]>[] = [];
+    const scans = new Set<Promise<void>>();
+    const issuesByPosition = new Map<number, PendingIssue[]>();
+    let resumeListing: (() => void) | undefined;
+    let repoCount = 0;
     await attempt(`${org}: repository investigation`, failures, async () => {
       for await (const repo of deps.listOrgRepos(org)) {
-        scans.push(scan(() => attempt(
+        const position = repoCount++;
+        const task = scan(() => attempt(
           `${repo.fullName}: repository investigation`, failures, () => checkRepo(repo, deps, failures, recoveries, alertRepositories.has(repo.fullName)), []
-        )));
+        )).then((issues) => {
+          if (issues.length > 0) issuesByPosition.set(position, issues);
+          scans.delete(task);
+          resumeListing?.();
+          resumeListing = undefined;
+        });
+        scans.add(task);
+        if (scans.size === REPO_SCAN_BUFFER) {
+          await new Promise<void>((resolve) => { resumeListing = resolve; });
+        }
       }
     });
-    console.log(`  Found ${scans.length} repositories`);
-    totalRepos += scans.length;
-    const issuesByRepo = await Promise.all(scans);
-    allIssues.push(...issuesByRepo.flat());
+    console.log(`  Found ${repoCount} repositories`);
+    totalRepos += repoCount;
+    await Promise.all(scans);
+    for (const [, issues] of [...issuesByPosition].sort(([a], [b]) => a - b)) {
+      allIssues.push(...issues);
+    }
   }
 
   if (allIssues.length > 0) {
