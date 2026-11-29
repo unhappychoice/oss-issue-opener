@@ -6,6 +6,7 @@ import { productionGemNames } from './gemfile.js';
 import { rubyRuntimeDependencies } from './ruby.js';
 import { swiftDependencies } from './swift.js';
 import { parseGradleDependencies } from './gradle.js';
+import { decodeGoString } from './go-string.js';
 
 type DependencyChecker = (pkg: string) => Promise<boolean>;
 type ReadManifest = (path: string, optional?: boolean) => Promise<string>;
@@ -145,14 +146,18 @@ const loadGo: DependencyLoader = async (file) => {
   const content = await file('go.mod');
   let block = '';
   const modules = content.split(/\r?\n/).flatMap((line) => {
-    const declaration = line.replace(/\/\/.*$/, '').trim();
+    const declaration = line.replace(/"(?:[^"\\]|\\.)*"|\/\/.*$/g, (token) =>
+      token.startsWith('//') ? '' : token
+    ).trim();
     if (declaration === ')') { block = ''; return []; }
     const opening = declaration.match(/^(\w+)\s*\($/);
     if (opening) { block = opening[1]; return []; }
     const requirement = block === 'require' ? declaration :
       block === '' ? declaration.match(/^require\s+(.+)$/)?.[1] ?? '' : '';
-    const module = requirement.match(/^(?:"([^"]+)"|([^\s"]+))\s+\S+$/);
-    return module ? [module[1] ?? module[2]] : [];
+    const module = requirement.match(/^(?:"((?:[^"\\]|\\.)+)"|([^\s"]+))\s+\S+$/);
+    if (!module) return [];
+    const path = module[2] ?? decodeGoString(module[1]);
+    return path === undefined ? [] : [path];
   });
   return async (pkg) => modules.includes(pkg);
 };
