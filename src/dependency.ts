@@ -106,7 +106,7 @@ const loadKotlin: DependencyLoader = async (file, contents) => {
   const hasKotlin = files.includes('build.gradle.kts');
   const groovy = hasKotlin && !hasGroovy ? '' : await file('build.gradle', !hasGroovy);
   const content = groovy || await file('build.gradle.kts', !hasKotlin);
-  const { coordinates, aliases } = parseGradleDependencies(content);
+  const { coordinates, aliases } = parseGradleDependencies(content, groovy ? 'groovy' : 'kotlin');
   if (aliases.length > 0) {
     const catalog = await file('gradle/libs.versions.toml', true);
     coordinates.push(...gradleCatalogCoordinates(catalog, aliases));
