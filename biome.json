@@ -7,6 +7,13 @@
       "indentWidth": 2
     }
   },
+  "yaml": {
+    "formatter": {
+      "enabled": true,
+      "indentWidth": 2,
+      "quoteStyle": "single"
+    }
+  },
   "assist": { "enabled": false },
   "linter": {
     "rules": {
