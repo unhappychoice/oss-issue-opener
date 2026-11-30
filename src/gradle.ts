@@ -2,7 +2,6 @@ import { scanBlockComments } from './block-comments.js';
 
 // Match expression starts and the bare because argument so division stays visible as code.
 const groovySlashyString = /\/(?![/*])(?:\\\/|\\(?!\/)|[^/\\])*\//;
-const groovyDollarSlashyString = /\$\/(?:\$[/$]|\$(?![/$])|\/(?!\$)|[^/$])*\/\$/;
 
 type GradleDialect = 'groovy' | 'kotlin';
 
@@ -14,10 +13,11 @@ export const stripGradleComments = (content: string): string => lexGradle(conten
 const lexGradle = (content: string, maskSlashyStrings: boolean, dialect: GradleDialect): string => {
   const code = new RegExp(
     /\/\/[^\r\n]*|\/\*|"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/.source
-    + '|' + groovyDollarSlashyString.source + '|' + /\s+|\w+|[\s\S]/.source,
+    + '|' + /\s+|\w+|[\s\S]/.source,
     'y'
   );
   const slashy = new RegExp(groovySlashyString.source, 'y');
+  let dollarSlashyExhausted = false;
   let previous = '';
   let separated = false;
   let result = '';
@@ -26,6 +26,13 @@ const lexGradle = (content: string, maskSlashyStrings: boolean, dialect: GradleD
       slashy.lastIndex = index;
       const token = slashy.exec(content);
       if (token) return token[0];
+    }
+    if (!dollarSlashyExhausted && content.startsWith('$/', index)) {
+      const end = dollarSlashyEnd(content, index + 2);
+      if (end !== -1) return content.slice(index, end);
+      // Every later body starts after a slash, so it cannot change the escape
+      // parity of any remaining closing delimiter.
+      dollarSlashyExhausted = true;
     }
     code.lastIndex = index;
     return code.exec(content)![0];
@@ -44,6 +51,15 @@ const lexGradle = (content: string, maskSlashyStrings: boolean, dialect: GradleD
     result += maskSlashyStrings && !hidden && isSlashy ? token.replace(/[^\r\n]/g, '#') : visible;
   });
   return result;
+};
+
+const dollarSlashyEnd = (content: string, start: number): number => {
+  for (let slash = content.indexOf('/$', start); slash !== -1; slash = content.indexOf('/$', slash + 1)) {
+    let runStart = slash;
+    while (runStart > start && content[runStart - 1] === '$') runStart--;
+    if ((slash - runStart) % 2 === 0) return slash + 2;
+  }
+  return -1;
 };
 
 const collectGradleDependencies = (content: string): { coordinates: string[]; aliases: string[] } => {
