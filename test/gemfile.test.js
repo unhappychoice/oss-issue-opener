@@ -177,6 +177,22 @@ gem 'puma'`;
   });
 });
 
+[
+  ['a bare puts regexp without a closing slash', 'puts /pattern'],
+  ['a percent regexp without a closing delimiter', 'pattern = %r{#{scheme}'],
+  ['a percent regexp with an unfinished interpolation', 'pattern = %r{#{scheme'],
+].forEach(([description, literal]) => {
+  test(`preserves earlier dependency classifications before ${description}`, () => {
+    const gemfile = `gem 'puma'
+group :test do
+  gem 'rack'
+end
+${literal}`;
+
+    assert.deepEqual(productionGemNames(gemfile), new Set(['puma']));
+  });
+});
+
 test('tracks excluded and shared groups through deeply nested scopes', () => {
   const depth = 4_096;
   const names = productionGemNames([
