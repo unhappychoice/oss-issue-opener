@@ -4,7 +4,7 @@ import { runChecks } from '../dist/runner.js';
 import { checkCIStatus, checkPendingRelease } from '../dist/checker.js';
 import { getOctokit, listOrgRepos, MAX_MANIFEST_BYTES, MAX_REPOSITORY_MANIFEST_BYTES } from '../dist/github.js';
 import { detectProjectTypes } from '../dist/project-type.js';
-import { commitSha, initMockOctokit, mockCommitFiles, npmLockResponse } from './helpers/github.mjs';
+import { commitSha, initMockOctokit, mockCheckRunIterator, mockCommitFiles, npmLockResponse } from './helpers/github.mjs';
 
 beforeEach(() => {
   mock.method(console, 'log', () => {});
@@ -107,8 +107,7 @@ test('preserves GitHub read failures and waits for the remaining notifications',
     if (repo === 'last') throw statusesFailure;
     return { data: [{ state: 'failure', context: 'build' }] };
   });
-  mock.method(client.checks, 'listSuitesForRef', async () => ({ data: { total_count: 0 } }));
-  mock.method(client.paginate, 'iterator', async function* (_route, { repo }) {
+  mockCheckRunIterator(mock, async function* (_route, { repo }) {
     if (repo === 'broken') throw checksFailure;
     yield { data: repo === 'last' ? [{ status: 'completed', conclusion: 'failure', name: 'test suite' }] : [] };
   });
@@ -375,8 +374,7 @@ const stubInvestigations = (releases = [{ tag_name: 'v1' }]) => {
   mock.method(client.repos, 'listCommitStatusesForRef', async () => ({ data: [
     { state: 'failure', context: 'build', target_url: 'https://example.com/build' },
   ] }));
-  mock.method(client.checks, 'listSuitesForRef', async () => ({ data: { total_count: 0 } }));
-  mock.method(client.paginate, 'iterator', async function* () { yield { data: [] }; });
+  mockCheckRunIterator(mock, async function* () { yield { data: [] }; });
   return client.repos;
 };
 
@@ -467,7 +465,9 @@ test('shares the replacement branch head after the listed branch disappears', as
   assert.equal(metadata.mock.callCount(), 1);
   assert.deepEqual(branches.mock.calls.map(({ arguments: [{ branch }] }) => branch), ['old', 'main']);
   assert.deepEqual(repos.listCommitStatusesForRef.mock.calls.map(({ arguments: [{ ref }] }) => ref), [head]);
-  assert.deepEqual(getOctokit().paginate.iterator.mock.calls.map(({ arguments: [_, { ref }] }) => ref), [head]);
+  assert.deepEqual(getOctokit().paginate.iterator.mock.calls
+    .filter(({ arguments: [route] }) => route === getOctokit().checks.listForRef)
+    .map(({ arguments: [_, { ref }] }) => ref), [head]);
   assert.deepEqual(comparison.mock.calls.map(({ arguments: [params] }) => params.head), [head]);
 });
 
@@ -500,7 +500,9 @@ test('shares default branch heads per repository and refreshes them on each scan
   assert.equal(getBranch.mock.callCount(), expectedHeads.length);
   assert.deepEqual(repos.getCommit.mock.calls.map(({ arguments: [{ ref }] }) => ref), Array(6).fill('refs/tags/v1'));
   assert.deepEqual(repos.listCommitStatusesForRef.mock.calls.map(({ arguments: [{ ref }] }) => ref), expectedHeads);
-  assert.deepEqual(getOctokit().paginate.iterator.mock.calls.map(({ arguments: [_, { ref }] }) => ref), expectedHeads);
+  assert.deepEqual(getOctokit().paginate.iterator.mock.calls
+    .filter(({ arguments: [route] }) => route === getOctokit().checks.listForRef)
+    .map(({ arguments: [_, { ref }] }) => ref), expectedHeads);
   const pages = compared.mock.calls.map(({ arguments: [{ head, page }] }) => [head, page]);
   assert.deepEqual(pages, expectedHeads.map((head) => [head, 1]));
   assert.deepEqual(trees.mock.calls.map(({ arguments: [{ tree_sha }] }) => tree_sha),
@@ -1021,7 +1023,7 @@ const kotlinBuild = 'dependencies { implementation("org.example:kotlin:1.1") }';
     const missing = [undefined, null, ''].map((default_branch, index) => ({
       full_name: `owner/fallback-${index}`, default_branch,
     }));
-    const iterator = mock.method(client.paginate, 'iterator', async function* (route, params) {
+    const iterator = mockCheckRunIterator(mock, async function* (route, params) {
       if (route === client.checks.listForRef) {
         yield { data: [] };
         return;
@@ -1042,7 +1044,7 @@ const kotlinBuild = 'dependencies { implementation("org.example:kotlin:1.1") }';
 
     await runChecks(deps);
 
-    assert.equal(iterator.mock.calls.filter(({ arguments: [route] }) => route !== client.checks.listForRef).length, 4);
+    assert.equal(iterator.mock.calls.filter(({ arguments: [route] }) => route === (accountType === 'User' ? repos.listForUser : repos.listForOrg)).length, 4);
     assert.deepEqual(lookup.mock.calls.map(({ arguments: [params] }) => params.repo),
       ['fallback-0', 'fallback-1', 'fallback-2']);
     const branches = [...listed.map(({ default_branch }) => default_branch), ...Array(3).fill('fallback')];
