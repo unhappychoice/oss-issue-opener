@@ -1,16 +1,16 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: "/"
+    directory: '/'
     schedule:
       interval: daily
-      time: "12:00"
+      time: '12:00'
       timezone: Asia/Tokyo
     open-pull-requests-limit: 20
   - package-ecosystem: github-actions
-    directory: "/"
+    directory: '/'
     schedule:
       interval: daily
-      time: "12:00"
+      time: '12:00'
       timezone: Asia/Tokyo
     open-pull-requests-limit: 20
