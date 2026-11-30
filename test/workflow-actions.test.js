@@ -17,5 +17,5 @@ for (const name of ['test', 'weekly']) {
 
 test('Dependabot updates GitHub Actions at the repository root', async () => {
   const config = await readFile(new URL('../.github/dependabot.yml', import.meta.url), 'utf8');
-  assert.match(config, /^  - package-ecosystem: github-actions\n    directory: "\/"$/m);
+  assert.match(config, /^  - package-ecosystem: github-actions\n    directory: '\/'$/m);
 });
