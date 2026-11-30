@@ -276,6 +276,40 @@ test('overlapping Ruby release scans share a gemspec download limit', async (t) 
   });
 });
 
+[
+  { source: 'the readable gemspec', gemspec: "spec.add_dependency 'rack'", gemfile: '', matches: true },
+  { source: 'the Gemfile fallback', gemspec: '', gemfile: "gem 'rack'", matches: true },
+  { source: 'neither readable manifest', gemspec: '', gemfile: "gem 'rack', group: :test", matches: false },
+  { source: 'a failed Gemfile fallback', gemspec: '', gemfile: null, matches: false },
+].forEach(({ source, gemspec, gemfile, matches }) => {
+  test(`Ruby reports manifest failures when the rack bump is checked against ${source}`, async (t) => {
+    const calls = stubRepository({ 'core.gemspec': gemspec, 'extras.gemspec': '', Gemfile: gemfile });
+    const repos = getOctokit().repos;
+    const getContent = repos.getContent;
+    const gemspecError = Object.assign(new Error('extras.gemspec HTTP 503'), { status: 503 });
+    const gemfileError = Object.assign(new Error('Gemfile HTTP 503'), { status: 503 });
+    t.mock.method(repos, 'getContent', async (params) => {
+      if (params.path === 'extras.gemspec') throw gemspecError;
+      if (params.path === 'Gemfile' && gemfile === null) throw gemfileError;
+      return getContent(params);
+    });
+    mockCommitFiles(t.mock, ['Gemfile.lock']);
+    t.mock.method(repos, 'compareCommits', async () => ({ data: {
+      files: [{ filename: 'Gemfile.lock' }],
+      commits: [{ sha: 'bump', commit: { message: 'Bump rack from 3.1.0 to 3.1.1' } }],
+    } }));
+    const lookupErrors = gemfile === null ? [gemspecError, gemfileError] : [gemspecError];
+    assert.deepEqual(await checkPendingRelease('owner', 'repo', 'ruby'), matches ? {
+      status: 'pending',
+      changedSources: [],
+      dependencyUpdates: [{ pkg: 'rack', from: '3.1.0', to: '3.1.1' }],
+      compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1')}...${commitSha('heads/main')}`,
+      lookupErrors,
+    } : { status: 'incomplete', lookupErrors });
+    assert.equal(calls.some(({ path }) => path === 'Gemfile'), !gemspec && gemfile !== null);
+  });
+});
+
 const dialects = [
   { file: 'build.gradle', declaration: (configuration, coordinate) => `${configuration} '${coordinate}'` },
   { file: 'build.gradle.kts', declaration: (configuration, coordinate) => `${configuration}("${coordinate}")` },
