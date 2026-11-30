@@ -36,8 +36,12 @@ recognized root manifest, only changes under `src/` count. See the
 
 The summary counts notifications detected by the scan. Check the configured
 issue destination, which defaults to `unhappychoice/oss-issue-opener`, and look
-for `[skip]` in the batch log. The scanner skips notifications when an open
-issue already has the same title and the matching notification label.
+for `[skip]` or `[updated]` in the batch log. An open issue with the same title
+and notification label prevents a duplicate. An open `ci-failure` alert from
+the account authenticated by `GH_TOKEN` can also match through the repository
+recorded in its recovery metadata, even if someone renamed the alert.
+`[updated]` means the scanner recorded subsequent failures on an existing
+CI alert.
 
 ## What should I check before retrying a failed run?
 
