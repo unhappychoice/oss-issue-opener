@@ -20,6 +20,12 @@ export const initMockOctokit = (token) => {
   }));
 };
 
+export const mockCheckRunIterator = (tracker, iterate) => {
+  const client = getOctokit();
+  tracker.method(client.checks, 'listSuitesForRef', async () => ({ data: { total_count: 0, check_suites: [] } }));
+  return tracker.method(client.paginate, 'iterator', iterate);
+};
+
 export const mockCommitFiles = (tracker, paths) => {
   const { repos } = getOctokit();
   const resolveCommit = repos.getCommit.bind(repos);

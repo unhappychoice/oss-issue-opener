@@ -131,6 +131,28 @@ for (const visibility of ['private', 'unavailable']) {
   });
 }
 
+test('cancels an unread manifest and preserves the visibility error if cancellation fails', async (t) => {
+  let manifestFetched = false;
+  const cancel = t.mock.fn(() => { throw new Error('Cancellation failed'); });
+  const pull = t.mock.fn(() => { assert.fail('The manifest body must remain unread'); });
+  initOctokit('test-token');
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const { pathname } = new URL(url);
+    if (pathname === sourcePath) {
+      return Response.json(manifestFetched ? { private: true, visibility: 'private' } : publicRepository);
+    }
+    assert.equal(pathname, `${sourcePath}/contents/package.json`);
+    manifestFetched = true;
+    return new Response(new ReadableStream({ cancel, pull }, { highWaterMark: 0 }));
+  });
+
+  await assert.rejects(getFileContent('unhappychoice', 'source', 'package.json', head, true), {
+    message: `Public visibility could not be confirmed for ${fullName}`,
+  });
+  assert.equal(cancel.mock.callCount(), 1);
+  assert.equal(pull.mock.callCount(), 0);
+});
+
 test('rechecks visibility on a source pagination route addressed by repository ID', async (t) => {
   const path = '/repositories/42/commits/head/check-runs';
   const requests = [];
