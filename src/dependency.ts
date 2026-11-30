@@ -68,18 +68,25 @@ const loadRuby: DependencyLoader = async (file, contents) => {
   const hasGemfile = names.includes('Gemfile');
   const gemspecNames = [...new Set(names.filter((name) => name.endsWith('.gemspec')))];
   const dependencies = new Set<string>();
-  await Promise.all(gemspecNames.map((name) => limitGemspecDownload(async () => {
+  const gemspecResults = await Promise.allSettled(gemspecNames.map((name) => limitGemspecDownload(async () => {
     for (const dependency of rubyRuntimeDependencies(await file(name))) {
       // Copy names so a substring cannot keep the whole gemspec alive.
       dependencies.add(Buffer.from(dependency, 'utf16le').toString('utf16le'));
     }
   })));
+  const lookupErrors: unknown[] = gemspecResults.flatMap((result) =>
+    result.status === 'rejected' ? [result.reason] : []
+  );
   let gemfileDependencies: Promise<ReadonlySet<string>> | undefined;
   return async (pkg) => {
-    if (dependencies.has(pkg)) return true;
-    if (!hasGemfile) return false;
-    gemfileDependencies ??= file('Gemfile').then(productionGemNames);
-    return (await gemfileDependencies).has(pkg);
+    const matches = dependencies.has(pkg);
+    if (matches || !hasGemfile) return { matches, lookupErrors };
+    try {
+      gemfileDependencies ??= file('Gemfile').then(productionGemNames);
+      return { matches: (await gemfileDependencies).has(pkg), lookupErrors };
+    } catch (error) {
+      return { matches: false, lookupErrors: [...lookupErrors, error] };
+    }
   };
 };
 
