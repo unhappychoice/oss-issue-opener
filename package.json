@@ -13,7 +13,7 @@
     "check": "npm run build && npm run start"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
+    "@biomejs/biome": "^2.6.9",
     "@types/node": "^26.6.6",
     "typescript": "^7.0.2"
   },
