@@ -56,10 +56,12 @@ export type ManifestBudget = (bytes: number) => void;
 export const createManifestBudget = (owner: string, repo: string): ManifestBudget => {
   // Charge total bytes read, including data retained in parsed dependency indexes.
   let bytesRead = 0;
+  let limitError: Error | undefined;
   return (bytes) => {
     bytesRead += bytes;
     if (bytesRead > MAX_REPOSITORY_MANIFEST_BYTES) {
-      throw new Error(`Manifest budget exceeded for ${owner}/${repo}: ${MAX_REPOSITORY_MANIFEST_BYTES} bytes`);
+      limitError ??= new Error(`Manifest budget exceeded for ${owner}/${repo}: ${MAX_REPOSITORY_MANIFEST_BYTES} bytes`);
+      throw limitError;
     }
   };
 };
