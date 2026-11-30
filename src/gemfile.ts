@@ -11,7 +11,7 @@ export const productionGemNames = (content: string): ReadonlySet<string> => {
     if (tokens[0] === 'end') blocks.pop();
     if (opensNamespace(tokens) || tokens.includes('do') || (tokens[0] === 'def' && !isEndlessMethod(tokens)) ||
       /^(if|unless|case|begin|while|until|for)$/.test(tokens[0] ?? '') ||
-      opensAssignedConditional(tokens)) {
+      opensAssignedBlock(tokens)) {
       blocks.push(tokens[0] === 'group' ? groupTokens(tokens.slice(1)) : []);
     }
     if (tokens[0] !== 'gem') return;
@@ -24,12 +24,12 @@ export const productionGemNames = (content: string): ReadonlySet<string> => {
   return names;
 };
 
-const opensAssignedConditional = (tokens: string[]): boolean => {
+const opensAssignedBlock = (tokens: string[]): boolean => {
   let depth = 0;
   return tokens.some((token, index) => {
     if (['(', '[', '{'].includes(token)) depth++;
     if ([')', ']', '}'].includes(token)) depth--;
-    return depth === 0 && tokens[index - 1] === '=' && /^(if|unless|case)$/.test(token);
+    return depth === 0 && tokens[index - 1] === '=' && /^(if|unless|case|begin)$/.test(token);
   });
 };
 
@@ -105,7 +105,7 @@ const gemfileStatements = (content: string): string[][] => {
       !/^(\.|def|alias|undef)$/.test(current.at(-1) ?? '') && tokens[index + 1] !== ':') {
       const startsBody = token === 'then' || token === 'else';
       if (token !== 'then' || !current.length ||
-        /^(if|unless|elsif|when)$/.test(current[0]) || opensAssignedConditional(current)) {
+        /^(if|unless|elsif|when)$/.test(current[0]) || opensAssignedBlock(current)) {
         if (current.length) result.push(current);
         current = startsBody ? [] : [token];
         return;
