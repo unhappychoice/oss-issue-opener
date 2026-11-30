@@ -221,7 +221,7 @@ for (const [name, data, expected] of [
     const { repos } = getOctokit();
     const files = ['package-lock.json', ...(expected.changedSources ?? [])];
     t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-    t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+    t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
     mockCommitFiles(t.mock, ['package-lock.json']);
     t.mock.method(repos, 'compareCommits', async () => ({ data: {
       files: files.map((filename) => ({ filename })),
