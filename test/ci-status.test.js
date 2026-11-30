@@ -3,6 +3,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import { checkCIStatus } from '../dist/checker.js';
 import { getOctokit, initOctokit } from '../dist/github.js';
 import { buildCIFailureIssue } from '../dist/issue.js';
+import { mockCheckRunIterator } from './helpers/github.mjs';
 
 const sha = 'a'.repeat(40);
 
@@ -11,14 +12,13 @@ beforeEach(() => {
   const { repos } = getOctokit();
   mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
   mock.method(repos, 'getBranch', async () => ({ data: { commit: { sha, commit: { tree: { sha: 'head-tree' } } } } }));
-  mock.method(getOctokit().checks, 'listSuitesForRef', async () => ({ data: { total_count: 0 } }));
 });
 afterEach(() => mock.restoreAll());
 
 const checkStatus = async (status, conclusion) => {
   const client = getOctokit();
   mock.method(client.repos, 'listCommitStatusesForRef', async () => ({ data: [] }));
-  mock.method(client.paginate, 'iterator', async function* (method, params) {
+  mockCheckRunIterator(mock, async function* (method, params) {
     assert.equal(method, client.checks.listForRef);
     assert.deepEqual(params, { owner: 'owner', repo: 'repo', ref: sha, per_page: 100 });
     yield { data: [{ status, conclusion, name: 'build', html_url: checkUrl }] };
@@ -79,7 +79,7 @@ test('action_required includes the failed check name and URL in the notification
         { state: 'error', context: 'Codecov/patch', target_url: checkUrl },
       ],
     }));
-    mock.method(client.paginate, 'iterator', async function* () { yield { data: [
+    mockCheckRunIterator(mock, async function* () { yield { data: [
       { status: 'completed', conclusion: 'success', name: 'build', html_url: checkUrl },
       { status: 'completed', conclusion: 'failure', name: 'codeCOV/project', html_url: checkUrl },
     ] }; });
@@ -96,7 +96,7 @@ test('reports incomplete CI and preserves both errors when neither endpoint resp
   const statusesError = new Error('Commit statuses HTTP 503');
   const checksError = new Error('Check runs HTTP 503');
   mock.method(client.repos, 'listCommitStatusesForRef', async () => { throw statusesError; });
-  mock.method(client.paginate, 'iterator', () => { throw checksError; });
+  mockCheckRunIterator(mock, () => { throw checksError; });
 
   assert.deepEqual(await checkCIStatus('owner', 'repo'), {
     status: 'incomplete',
@@ -109,7 +109,7 @@ test('resolves the failed check workflow when commit statuses are unavailable', 
   const client = getOctokit();
   const statusesError = new Error('Commit statuses HTTP 503');
   mock.method(client.repos, 'listCommitStatusesForRef', async () => { throw statusesError; });
-  mock.method(client.paginate, 'iterator', async function* () {
+  mockCheckRunIterator(mock, async function* () {
     yield { data: [{
       name: 'build', status: 'completed', conclusion: 'failure', html_url: checkUrl,
       app: { slug: 'github-actions' }, check_suite: { id: 200 },
@@ -139,7 +139,7 @@ test('resolves the failed check workflow when commit statuses are unavailable', 
     const pageError = new Error('Later check run page unavailable');
     const statuses = expected === 'failure' ? [{ state: 'error', context: 'lint' }] : [];
     mock.method(client.repos, 'listCommitStatusesForRef', async () => ({ data: statuses }));
-    mock.method(client.paginate, 'iterator', async function* () {
+    mockCheckRunIterator(mock, async function* () {
       yield { data: [
         { name: 'CodeCov/project', status: 'completed', conclusion: 'failure' },
         ...(!codecovOnly ? [{ name: 'build', status: 'completed', conclusion, html_url: checkUrl }] : []),
@@ -172,7 +172,7 @@ test('evaluates the same commit when the default branch advances between CI look
     branchHead = nextSha;
     return { data: [{ state: status, context: 'lint' }] };
   });
-  const checks = mock.method(client.paginate, 'iterator', async function* (_method, { ref }) { yield { data: [
+  const checks = mockCheckRunIterator(mock, async function* (_method, { ref }) { yield { data: [
     { status: 'completed', conclusion: resolve(ref) === sha ? 'success' : 'failure', name: 'build' },
   ] }; });
 
@@ -185,6 +185,7 @@ test('evaluates the same commit when the default branch advances between CI look
     [{ owner: 'owner', repo: 'repo', branch: 'main' }],
   ]);
   assert.deepEqual(statuses.mock.calls.map(({ arguments: [params] }) => params.ref), [sha]);
+  assert.equal(client.checks.listSuitesForRef.mock.calls[0].arguments[0].ref, sha);
   assert.deepEqual(checks.mock.calls.map(({ arguments: [_, params] }) => params.ref), [sha]);
 });
 
@@ -194,7 +195,7 @@ test('skips CI lookups when the default branch has no head', async () => {
     throw Object.assign(new Error('Branch not found'), { status: 404 });
   });
   const statuses = mock.method(client.repos, 'listCommitStatusesForRef', async () => ({}));
-  const checks = mock.method(client.paginate, 'iterator', async function* () { yield { data: [] }; });
+  const checks = mockCheckRunIterator(mock, async function* () { yield { data: [] }; });
 
   assert.deepEqual(await checkCIStatus('owner', 'repo'), {
     status: 'no-ci',
