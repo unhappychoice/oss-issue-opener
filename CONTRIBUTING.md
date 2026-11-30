@@ -13,7 +13,7 @@ npm install
 
 ```bash
 npm run lint    # lint source and tests with Biome
-npm run format:check # check JSON configuration formatting with Biome
+npm run format:check # check JSON and GitHub YAML configuration formatting with Biome
 npm run build   # compile TypeScript (tsc)
 npm test        # build, then run the test suite (node --test)
 npm run test:coverage # build and test with coverage (requires Node.js >= 26)
