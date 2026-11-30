@@ -91,9 +91,9 @@ test('shares four suite slots across repositories for the full pagination and yi
     t.mock.method(octokit.repos, 'getBranch', async () => ({ data: { commit: { sha, commit: { tree: { sha: 'head-tree' } } } } }));
     t.mock.method(octokit.repos, 'get', async () => ({ data: { default_branch: 'main' } }));
     t.mock.method(octokit.repos, 'listCommitStatusesForRef', async () => ({ data: [] }));
-    t.mock.method(octokit.checks, 'listSuitesForRef', async () => ({ data: { total_count: 1000 } }));
     const requests = [];
     const firstUrl = `https://api.github.com/repos/owner/repo/commits/${sha}/check-runs?per_page=100`;
+    const suiteUrl = firstUrl.replace('/check-runs?', '/check-suites?');
     const nextUrl = `${firstUrl}&page=2`;
     const check = (index, result) => ({
       name: `check-${index}`,
@@ -102,9 +102,16 @@ test('shares four suite slots across repositories for the full pagination and yi
       html_url: `https://github.com/owner/repo/actions/runs/${index}`,
     });
     octokit.hook.wrap('request', async (_request, options) => {
-      const { url } = options;
+      const { url } = octokit.request.endpoint.parse(options);
       requests.push(url);
       const { searchParams } = new URL(url);
+      if (url === suiteUrl) {
+        return {
+          status: 200, url,
+          headers: { link: `<${suiteUrl}&page=2>; rel="next"` },
+          data: { total_count: 1000, check_suites: [{ id: 1 }] },
+        };
+      }
       const pageSize = Number(searchParams.get('per_page') ?? 30);
       const page = Number(searchParams.get('page') ?? 1);
       const start = (page - 1) * pageSize;
@@ -131,7 +138,7 @@ test('shares four suite slots across repositories for the full pagination and yi
         ? [{ name: `check-${total}`, url: `https://github.com/owner/repo/actions/runs/${total}`, source: 'check' }]
         : [],
     });
-    assert.deepEqual(requests, requestCount === 1 ? [firstUrl] : [firstUrl, nextUrl]);
+    assert.deepEqual(requests, requestCount === 1 ? [suiteUrl, firstUrl] : [suiteUrl, firstUrl, nextUrl]);
   });
 });
 
@@ -141,7 +148,9 @@ test('drops a stale failed check run once a same-named rerun has succeeded', asy
   t.mock.method(octokit.repos, 'getBranch', async () => ({ data: { commit: { sha, commit: { tree: { sha: 'head-tree' } } } } }));
   t.mock.method(octokit.repos, 'get', async () => ({ data: { default_branch: 'main' } }));
   t.mock.method(octokit.repos, 'listCommitStatusesForRef', async () => ({ data: [] }));
-  t.mock.method(octokit.checks, 'listSuitesForRef', async () => ({ data: { total_count: 1 } }));
+  t.mock.method(octokit.checks, 'listSuitesForRef', async ({ url }) => ({
+    url, headers: {}, data: { total_count: 1, check_suites: [{ id: 9 }] },
+  }));
   octokit.hook.wrap('request', async (_request, options) => ({
     status: 200,
     url: options.url,
@@ -170,7 +179,9 @@ test('keeps a failed check run alongside a same-named sibling with a different e
   t.mock.method(octokit.repos, 'getBranch', async () => ({ data: { commit: { sha, commit: { tree: { sha: 'head-tree' } } } } }));
   t.mock.method(octokit.repos, 'get', async () => ({ data: { default_branch: 'main' } }));
   t.mock.method(octokit.repos, 'listCommitStatusesForRef', async () => ({ data: [] }));
-  t.mock.method(octokit.checks, 'listSuitesForRef', async () => ({ data: { total_count: 1 } }));
+  t.mock.method(octokit.checks, 'listSuitesForRef', async ({ url }) => ({
+    url, headers: {}, data: { total_count: 1, check_suites: [{ id: 9 }] },
+  }));
   octokit.hook.wrap('request', async (_request, options) => ({
     status: 200,
     url: options.url,
@@ -199,7 +210,9 @@ test('keeps a failed check run alongside a same-named sibling with a different e
 test('indexes same-named checks across pages and preserves the order of surviving runs', async (t) => {
   initOctokit('test-token');
   const octokit = getOctokit();
-  t.mock.method(octokit.checks, 'listSuitesForRef', async () => ({ data: { total_count: 1 } }));
+  t.mock.method(octokit.checks, 'listSuitesForRef', async ({ url }) => ({
+    url, headers: {}, data: { total_count: 1, check_suites: [{ id: 9 }] },
+  }));
   let identityReads = 0;
   const check = (label, fields = {}) => ({
     name: 'build', status: 'completed', conclusion: 'success',
@@ -246,6 +259,8 @@ test('indexes same-named checks across pages and preserves the order of survivin
     t.mock.method(octokit.repos, 'listCommitStatusesForRef', async () => ({ data: [] }));
     const pageError = Object.assign(new Error('Check run page unavailable'), { status: 503 });
     const suites = Array.from({ length: 1001 }, (_, i) => ({ id: 1001 - i }));
+    const suitePages = [];
+    const firstPageSuiteIds = [];
     const success = { name: 'build', status: 'completed', conclusion: 'success' };
     const failure = {
       name: 'oldest-build', status: 'completed', conclusion: 'failure',
@@ -269,10 +284,14 @@ test('indexes same-named checks across pages and preserves the order of survivin
         };
       };
 
-      if (next.pathname === `${commit}/check-suites`) return respond('check_suites', suites);
+      if (next.pathname === `${commit}/check-suites`) {
+        suitePages.push({ page, size });
+        return respond('check_suites', suites);
+      }
       if (next.pathname === `${commit}/check-runs`) return respond('check_runs', suites.slice(0, 1000).map(() => success));
       const suiteId = Number(next.pathname.match(/^\/repos\/owner\/repo\/check-suites\/(\d+)\/check-runs$/)?.[1]);
       assert.ok(suiteId >= 1 && suiteId <= 1001, `Unexpected request: ${url}`);
+      if (suiteId > 901) firstPageSuiteIds.push(suiteId);
       if (suiteId !== 1) return respond('check_runs', [success]);
       if (failLaterPage && page === 2) throw pageError;
       const runs = failLaterPage ? [failure, ...Array(100).fill(success)] : [...Array(100).fill(success), failure];
@@ -285,5 +304,33 @@ test('indexes same-named checks across pages and preserves the order of survivin
       failedChecks: [{ name: failure.name, url: failure.html_url, source: 'check' }],
       ...(failLaterPage ? { endpointErrors: [pageError] } : {}),
     });
+    assert.deepEqual(suitePages, Array.from({ length: 11 }, (_, index) => ({ page: index + 1, size: 100 })));
+    assert.deepEqual(firstPageSuiteIds, suites.slice(0, 100).map(({ id }) => id));
   });
+});
+
+test('preserves the original HTTP 409 error after falling back to ref-level check runs', async (t) => {
+  initOctokit('test-token');
+  const octokit = getOctokit();
+  t.mock.method(octokit.repos, 'listCommitStatusesForRef', async () => ({ data: [] }));
+  const error = Object.assign(new Error('Check suite listing unavailable'), { status: 409 });
+  const paths = [];
+  octokit.hook.wrap('request', async (_request, options) => {
+    const { url } = octokit.request.endpoint.parse(options);
+    const { pathname } = new URL(url);
+    paths.push(pathname);
+    if (pathname.endsWith('/check-suites')) throw error;
+    assert.ok(pathname.endsWith('/check-runs'), url);
+    return { status: 200, url, headers: {}, data: { total_count: 0, check_runs: [] } };
+  });
+
+  const getHead = async () => ({ status: 'found', head: { sha, treeSha: 'head-tree' } });
+  const result = await checkCIStatus('owner', 'repo', getHead);
+  assert.equal(result.status, 'incomplete');
+  assert.equal(result.endpointErrors.length, 1);
+  assert.equal(result.endpointErrors[0], error);
+  assert.deepEqual(paths, [
+    `/repos/owner/repo/commits/${sha}/check-suites`,
+    `/repos/owner/repo/commits/${sha}/check-runs`,
+  ]);
 });

@@ -312,15 +312,16 @@ export async function listWorkflowIds(
 async function* listCheckRunPages(owner: string, repo: string, ref: string) {
   const client = getOctokit();
   const params = { owner, repo, ref, per_page: 100 };
-  let suiteCount: number | undefined;
+  let firstPage: Awaited<ReturnType<typeof client.checks.listSuitesForRef>> | undefined;
   let probeFailure: { error: unknown } | undefined;
   try {
-    const { data } = await client.checks.listSuitesForRef({ ...params, per_page: 1 });
-    suiteCount = data.total_count;
+    const page = await client.checks.listSuitesForRef(params);
+    if (page.data.total_count === undefined) throw new Error('Check suite count unavailable');
+    firstPage = page;
   } catch (error) {
     probeFailure = { error };
   }
-  if (suiteCount === undefined || suiteCount <= 1000) {
+  if (!firstPage || firstPage.data.total_count <= 1000) {
     try {
       for await (const { data: runs } of client.paginate.iterator(client.checks.listForRef, params)) yield runs;
     } catch (error) {
@@ -332,7 +333,7 @@ async function* listCheckRunPages(owner: string, repo: string, ref: string) {
   }
 
   let failure: { error: unknown } | undefined;
-  for await (const { data: suites } of client.paginate.iterator(client.checks.listSuitesForRef, params)) {
+  for await (const suites of listCheckSuitePages(client, firstPage)) {
     const lookups = suites.map(({ id }) => loadCheckSuite(client, owner, repo, id));
     for (let start = 0; start < lookups.length; start += CHECK_SUITE_CONCURRENCY) {
       const results = await Promise.all(lookups.slice(start, start + CHECK_SUITE_CONCURRENCY));
@@ -341,6 +342,16 @@ async function* listCheckRunPages(owner: string, repo: string, ref: string) {
     }
   }
   if (failure) throw failure.error;
+}
+
+async function* listCheckSuitePages(
+  client: Octokit, firstPage: Awaited<ReturnType<Octokit['checks']['listSuitesForRef']>>,
+) {
+  yield firstPage.data.check_suites;
+  const url = firstPage.headers.link?.match(/<([^<>]+)>;\s*rel="next"/)?.[1];
+  if (!url) return;
+  type CheckSuite = typeof firstPage.data.check_suites[number];
+  for await (const { data } of client.paginate.iterator<CheckSuite>(`GET ${url}`)) yield data;
 }
 
 const CHECK_SUITE_CONCURRENCY = 4;

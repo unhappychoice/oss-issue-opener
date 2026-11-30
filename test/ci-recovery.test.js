@@ -4,6 +4,7 @@ import { checkCIStatus } from '../dist/checker.js';
 import { getOctokit, initOctokit } from '../dist/github.js';
 import { buildCIFailureIssue, createIssuesInBatch } from '../dist/issue.js';
 import { runChecks } from '../dist/runner.js';
+import { mockCheckRunIterator } from './helpers/github.mjs';
 
 const repo = 'owner/project';
 const issueOwner = 'unhappychoice';
@@ -70,10 +71,6 @@ const setup = (t, {
     if (!workflow_runs) throw workflowError ?? new Error(`Unexpected workflow page ${page}`);
     return { data: { workflow_runs } };
   });
-  t.mock.method(client.checks, 'listSuitesForRef', async () => {
-    if (suiteProbeError) throw suiteProbeError;
-    return { data: { total_count: 0 } };
-  });
   t.mock.method(client, 'paginate', async (endpoint, params) => {
     assert.equal(endpoint, client.issues.listForRepo);
     assert.equal(params.labels, 'ci-failure');
@@ -82,15 +79,19 @@ const setup = (t, {
     if (listError) throw listError;
     return staleListing ? alerts : alerts.filter(({ number }) => open.has(number));
   });
-  t.mock.method(client.paginate, 'iterator', async function* (endpoint, params) {
+  mockCheckRunIterator(t.mock, async function* (endpoint, params) {
     if (endpoint === client.issues.listComments) {
       assert.deepEqual(params, { owner: issueOwner, repo: 'oss-issue-opener', issue_number: params.issue_number, per_page: 100 });
       for (const page of commentPages(comments, events)) yield { data: page };
       return;
     }
+    assert.equal(endpoint, client.checks.listForRef);
     yield { data: getRuns(comments.length) };
     if (checksError) throw checksError;
   });
+  if (suiteProbeError) {
+    client.checks.listSuitesForRef.mock.mockImplementation(async () => { throw suiteProbeError; });
+  }
   t.mock.method(client.issues, 'create', async ({ title, body, labels }) => {
     const issue = { ...alert, number: alerts.length + 1, title, body, labels };
     alerts.push(issue);

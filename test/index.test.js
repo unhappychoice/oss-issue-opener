@@ -113,6 +113,9 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
           if (endpoint === 'suite-probe' || endpoint === 'suite-probe-and-runs') {
             return Response.json({ message: 'Check suite probe unavailable' }, { status: 503 });
           }
+          if (endpoint === 'check-suite-conflict') {
+            return Response.json({ message: 'CI page unavailable' }, { status: 409 });
+          }
           if (endpoint === 'check-suite') {
             const checkSuites = [{ id: 1 }, { id: 2 }].slice(0, Number(searchParams.get('per_page')));
             return respond({ total_count: 1001, check_suites: checkSuites });
@@ -131,7 +134,7 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
               .slice(0, Number(searchParams.get('per_page')));
             return respond({ total_count: 1001, check_suites: checkSuites });
           }
-          return Response.json({ total_count: 0, check_suites: [] });
+          return respond({ total_count: 0, check_suites: [] });
         }
         if (endpoint === 'check-suite' && pathname.endsWith('/example/check-suites/1/check-runs')) {
           return Response.json({ message: 'CI page unavailable' }, { status: 503 });
@@ -164,7 +167,7 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
             return Response.json({ message: 'CI page unavailable' }, { status: 503 });
           }
           if (endpoint === 'statuses' || endpoint === 'listing') return respond({ total_count: 0, check_runs: [] });
-          if (endpoint === 'suite-probe') {
+          if (endpoint === 'suite-probe' || endpoint === 'check-suite-conflict') {
             return respond({
               total_count: 1,
               check_runs: [{ name: 'build', status: 'completed', conclusion: ${hasFailure} ? 'failure' : 'success' }],
@@ -200,6 +203,7 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
   ['check-runs', true],
   ['check-runs', false],
   ['check-suite', true],
+  ['check-suite-conflict', false],
   ['check-suite-groups', true],
   ['check-suite-pages', true],
   ['suite-probe', true],
@@ -220,7 +224,7 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
     if (endpoint.startsWith('suite-probe')) assert.match(result.stderr, /Check suite probe unavailable/);
     if (endpoint !== 'suite-probe') assert.match(result.stderr, /CI page unavailable/);
     assert.match(result.stderr, /\[failed\] unhappychoice\/example: CI investigation/);
-    assert.match(result.stderr, /status: 503/);
+    assert.match(result.stderr, endpoint === 'check-suite-conflict' ? /status: 409/ : /status: 503/);
     assert.match(result.stderr, /Fatal error: AggregateError: Failed 1 maintenance operations/);
   });
 });
