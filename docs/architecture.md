@@ -36,7 +36,10 @@ setup and check commands, see [Contributing](../CONTRIBUTING.md).
 5. [issue.ts](../src/issue.ts) builds `PendingIssue` objects. After all accounts
    have been scanned, the runner submits the collected issues as one batch.
    The batch sorts by issue type and repository name, reads existing open issues
-   by label, and skips matching titles before creating issues in `ISSUE_REPO`.
+   by label, and checks for matching titles before creating issues in
+   `ISSUE_REPO`. For CI alerts, it also uses the repository recorded in recovery
+   metadata to match alerts from the authenticated account and can update
+   eligible alerts with subsequent failures.
 
 ## Module boundaries
 
