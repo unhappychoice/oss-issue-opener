@@ -142,6 +142,8 @@ gem 'rake'`;
 });
 
 [
+  ['assigned begin', 'enabled = begin\n    true\n  end'],
+  ['assigned begin with rescue', 'enabled = begin\n    true\n  rescue StandardError\n    false\n  end'],
   ['assigned if', 'enabled = if true\n    true\n  end'],
   ['assigned unless', 'enabled = unless false\n    true\n  end'],
   ['assigned if on the next line', 'enabled =\n    if true\n      true\n    end'],
