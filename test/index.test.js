@@ -110,6 +110,9 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
             ? [{ state: 'failure', context: 'build' }] : []);
         }
         if (pathname.endsWith('/example/commits/${sha}/check-suites')) {
+          if (endpoint === 'check-suite-conflict') {
+            return Response.json({ message: 'CI page unavailable' }, { status: 409 });
+          }
           if (endpoint === 'check-suite') {
             const checkSuites = [{ id: 1 }, { id: 2 }].slice(0, Number(searchParams.get('per_page')));
             return respond({ total_count: 1001, check_suites: checkSuites });
@@ -128,7 +131,7 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
               .slice(0, Number(searchParams.get('per_page')));
             return respond({ total_count: 1001, check_suites: checkSuites });
           }
-          return Response.json({ total_count: 0, check_suites: [] });
+          return respond({ total_count: 0, check_suites: [] });
         }
         if (endpoint === 'check-suite' && pathname.endsWith('/example/check-suites/1/check-runs')) {
           return Response.json({ message: 'CI page unavailable' }, { status: 503 });
@@ -191,6 +194,7 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
   ['check-runs', true],
   ['check-runs', false],
   ['check-suite', true],
+  ['check-suite-conflict', false],
   ['check-suite-groups', true],
   ['check-suite-pages', true],
 ].forEach(([endpoint, hasFailure]) => {
@@ -208,7 +212,7 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
     }
     assert.match(result.stderr, /CI page unavailable/);
     assert.match(result.stderr, /\[failed\] unhappychoice\/example: CI investigation/);
-    assert.match(result.stderr, /status: 503/);
+    assert.match(result.stderr, endpoint === 'check-suite-conflict' ? /status: 409/ : /status: 503/);
     assert.match(result.stderr, /Fatal error: AggregateError: Failed 1 maintenance operations/);
   });
 });
