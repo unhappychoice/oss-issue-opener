@@ -61,10 +61,11 @@ A repository can produce either or both notification types:
   skipped for this check.
 
 Open the issues in your configured destination to inspect the failed-check links
-or release comparison. The batch log reports `[created]` for new notifications
-and `[skip]` for matching open issues with the corresponding `ci-failure` or
-`pending-release` label. The final summary counts detected notifications,
-including those skipped as duplicates; it is not a count of newly created issues.
+or release comparison. The batch log reports `[created]` for new issues,
+`[updated]` when an existing CI alert records subsequent failures, and
+`[skip]` when an existing issue covers the notification and no update is made.
+The final summary counts all detected notifications, including those handled by
+an existing issue.
 
 If the process exits with an error, inspect the `[failed]` entries and the final
 error. Other investigations and issue creations can still succeed during that
