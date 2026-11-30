@@ -90,9 +90,10 @@ const loadRuby: DependencyLoader = async (file, contents) => {
   };
 };
 
-const loadNode = async (loadManifest: ReturnType<typeof createNodeManifestLoader>): Promise<DependencyChecker> => {
+const loadNode = async (loadManifest: ReturnType<typeof createNodeManifestLoader>): Promise<PartialDependencyChecker> => {
   const manifest = await loadManifest();
-  const dependencies = 'snapshot' in manifest ? asTable(manifest.snapshot).dependencies ?? {} : {};
+  if ('parseError' in manifest) return async () => ({ matches: false, lookupErrors: [manifest.parseError] });
+  const dependencies = asTable(manifest.snapshot).dependencies ?? {};
   return async (pkg) => typeof dependencies === 'object' && Object.hasOwn(dependencies, pkg);
 };
 
