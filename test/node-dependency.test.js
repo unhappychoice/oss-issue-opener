@@ -249,6 +249,43 @@ test('reports a malformed npm lockfile alongside confirmed source changes', asyn
   assert.ok(lookupErrors[0] instanceof SyntaxError);
 });
 
+for (const [name, data, expected] of [
+  ['malformed manifest', '{"dependencies":', { status: 'incomplete' }],
+  ['malformed manifest with source changes', '{"dependencies":', {
+    status: 'pending',
+    changedSources: ['src/index.ts'],
+    dependencyUpdates: [],
+    compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1')}...${commitSha('heads/main')}`,
+  }],
+  ['valid manifest with a development dependency', '{"devDependencies":{"lodash":"4.17.21"}}', { status: 'up-to-date' }],
+]) {
+  test(`checks a lockfile-only bump against a ${name}`, async (t) => {
+    const { repos } = getOctokit();
+    const files = ['package-lock.json', ...(expected.changedSources ?? [])];
+    t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
+    t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+    mockCommitFiles(t.mock, ['package-lock.json']);
+    t.mock.method(repos, 'compareCommits', async () => ({ data: {
+      files: files.map((filename) => ({ filename })),
+      commits: [{ sha: 'bump', commit: { message: 'Bump lodash from 4.17.20 to 4.17.21' } }],
+    } }));
+    const contents = t.mock.method(repos, 'getContent', async () => ({ data }));
+
+    const { lookupErrors, ...release } = await checkPendingRelease('owner', 'repo', 'node');
+    assert.deepEqual(release, expected);
+    if (expected.status === 'up-to-date') {
+      assert.equal(lookupErrors, undefined);
+    } else {
+      assert.equal(lookupErrors?.length, 1);
+      assert.ok(lookupErrors[0] instanceof SyntaxError);
+    }
+    assert.equal(repos.getCommit.mock.calls.some(({ arguments: [{ page }] }) => page !== undefined), false);
+    assert.deepEqual(contents.mock.calls.map(({ arguments: [{ path, ref }] }) => [path, ref]), [
+      ['package.json', commitSha('heads/main')],
+    ]);
+  });
+}
+
 const cases = [
   ...['constructor', 'toString', 'hasOwnProperty'].flatMap((pkg) => [
     ['empty dependencies', { dependencies: {} }, pkg, false],

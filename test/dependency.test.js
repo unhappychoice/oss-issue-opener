@@ -399,7 +399,6 @@ version = "2"
 dev = "3"` }, ['Cargo.toml']],
   ['go', { 'go.mod': 'require (\nfirst v1\nsecond v2\n)' }, ['go.mod']],
   ['swift', { 'Package.swift': '.package(url: "first"), .package(url: "second")' }, ['Package.swift']],
-  ['node', { 'package.json': '{invalid' }, ['package.json']],
   ['unknown', {}, []],
 ];
 
@@ -408,10 +407,24 @@ cases.forEach(([type, manifests, paths], index) => {
     const calls = stubRepository(manifests);
     const check = createDependencyChecker('owner', 'repo', type);
     const results = await Promise.all(bumps.map(({ pkg }) => check(pkg)));
-    const hasDependencies = Object.keys(manifests).length > 0 && type !== 'node';
+    const hasDependencies = Object.keys(manifests).length > 0;
     assert.deepEqual(results, bumps.map(({ pkg }) => hasDependencies && pkg !== 'dev'));
     assert.deepEqual(calls.map(({ path }) => path), paths);
   });
+});
+
+test('Node reuses the manifest parse error across dependency lookups', async () => {
+  const calls = stubRepository({ 'package.json': '{invalid' });
+  const check = createDependencyChecker('owner', 'repo', 'node');
+  const results = await Promise.allSettled(bumps.map(({ pkg }) => check(pkg)));
+  const error = results[0].reason;
+
+  assert.ok(error instanceof SyntaxError);
+  results.forEach((result) => {
+    assert.equal(result.status, 'rejected');
+    assert.equal(result.reason, error);
+  });
+  assert.deepEqual(calls.map(({ path }) => path), ['package.json']);
 });
 
 test('release checks without dependency updates do not fetch manifests', async () => {
