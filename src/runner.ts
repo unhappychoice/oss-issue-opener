@@ -2,7 +2,7 @@ import { getAuthenticatedLogin, getDefaultBranchHead, isPublicRepository, listOr
 import { detectProjectTypes } from './project-type.js';
 import { checkCIStatus, checkPendingRelease } from './checker.js';
 import { createConcurrencyLimiter } from './concurrency-limiter.js';
-import { buildCIFailureIssue, buildPendingReleaseIssue, closeRecoveredCIAlerts, createIssuesInBatch, getCIAlertRepositories, listCIAlerts } from './issue.js';
+import { buildCIFailureIssue, buildPendingReleaseIssue, closeRecoveredCIAlerts, createIssuesInBatch, getCIAlertJobNames, listCIAlerts } from './issue.js';
 import { ORGS, type CIStatus, type Repository, type PendingIssue } from './types.js';
 
 const defaultDependencies = { listOrgRepos, detectProjectTypes, checkCIStatus, checkPendingRelease, createIssuesInBatch };
@@ -24,7 +24,7 @@ export const runChecks = async (
   const author = alerts.length > 0
     ? await attempt<string | undefined>('authenticated account lookup', failures, getAuthenticatedLogin, undefined)
     : undefined;
-  const alertRepositories = author ? getCIAlertRepositories(alerts, author) : new Set<string>();
+  const alertJobNames = author ? getCIAlertJobNames(alerts, author) : undefined;
   let totalRepos = 0;
 
   for (const org of ORGS) {
@@ -39,7 +39,7 @@ export const runChecks = async (
       for await (const repo of deps.listOrgRepos(org)) {
         const position = repoCount++;
         const task = scan(() => attempt(
-          `${repo.fullName}: repository investigation`, failures, () => checkRepo(repo, deps, failures, recoveries, alertRepositories.has(repo.fullName)), []
+          `${repo.fullName}: repository investigation`, failures, () => checkRepo(repo, deps, failures, recoveries, alertJobNames?.get(repo.fullName)), []
         )).then((issues) => {
           if (issues.length > 0) issuesByPosition.set(position, issues);
           scans.delete(task);
@@ -102,7 +102,7 @@ const log = (icon: string, msg: string) => console.log(`  ${icon} ${msg}`);
 
 const checkRepo = async (
   { fullName, defaultBranch: listedBranch }: Repository, deps: Dependencies, failures: Error[],
-  recoveries: Map<string, NonNullable<CIStatus['recovery']>>, verifyRecovery: boolean
+  recoveries: Map<string, NonNullable<CIStatus['recovery']>>, recoveryJobNames: ReadonlySet<string> | undefined
 ): Promise<PendingIssue[]> => {
   if (deps.isPublicRepository && !await deps.isPublicRepository(fullName)) {
     log('⚪', `Skipped ${fullName}: public visibility could not be confirmed`);
@@ -116,7 +116,7 @@ const checkRepo = async (
 
   const [ciIssues, releaseIssues] = await Promise.all([
     attempt<PendingIssue[]>(`${fullName}: CI investigation`, failures, async () => {
-      const ciResult = await deps.checkCIStatus(owner, repo, getHead, verifyRecovery);
+      const ciResult = await deps.checkCIStatus(owner, repo, getHead, recoveryJobNames);
       ciResult.endpointErrors?.forEach((cause) => recordFailure(`${fullName}: CI investigation`, failures, cause));
       const ciIcons = { success: '✅', failure: '❌', pending: '⏳', 'no-ci': '⚪', 'no-branch': '⚪', incomplete: '⚠️' };
       log(ciIcons[ciResult.status], `CI: ${ciResult.status}`);
