@@ -25,7 +25,7 @@ export const createNodeManifestLoader = (
 };
 
 export const createNpmDependencyChangeChecker = (
-  owner: string, repo: string, baseSha: string, headSha: string, paths: string[],
+  owner: string, repo: string, mergeBaseSha: string, headSha: string, paths: string[],
   budget: ManifestBudget,
   loadManifest: ReturnType<typeof createNodeManifestLoader>
 ) => {
@@ -40,7 +40,7 @@ export const createNpmDependencyChangeChecker = (
         return manifest.snapshot;
       })
       : limitDownload(() => getFileContent(owner, repo, path, ref, true, budget)).then(parseSnapshot);
-    const snapshots = Promise.allSettled([...new Set([baseSha, headSha])].map(load));
+    const snapshots = Promise.allSettled([...new Set([mergeBaseSha, headSha])].map(load));
     comparisons.set(path, snapshots);
     return snapshots;
   };

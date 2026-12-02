@@ -7,6 +7,48 @@ import { commitSha, initMockOctokit, mockCommitFiles, npmLock, npmLockResponse, 
 
 initMockOctokit('test-token');
 
+for (const scenario of ['diverged', 'reverted', 'ancestor']) {
+  test(`verifies a production npm bump against the merge base with a ${scenario} release history`, async (t) => {
+    const { repos } = getOctokit();
+    const tagSha = commitSha('refs/tags/v1');
+    const mergeBaseSha = scenario === 'ancestor' ? tagSha : commitSha('merge-base');
+    const headSha = commitSha('heads/main');
+    const reverted = scenario === 'reverted';
+    t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
+    t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+    mockCommitFiles(t.mock, ['package.json']);
+    t.mock.method(repos, 'compareCommits', async () => ({ data: {
+      merge_base_commit: { sha: mergeBaseSha },
+      files: [{ filename: 'package.json' }],
+      commits: [
+        { sha: 'bump', commit: { message: 'Bump foo from 1.0.0 to 1.1.0' } },
+        ...(reverted ? [{ sha: 'revert', commit: { message: 'Revert bump and edit package metadata' } }] : []),
+      ],
+    } }));
+    const versions = {
+      [tagSha]: '1.1.0',
+      [mergeBaseSha]: '1.0.0',
+      [headSha]: reverted ? '1.0.0' : '1.1.0',
+    };
+    const contents = t.mock.method(repos, 'getContent', async ({ path, ref }) => {
+      assert.equal(path, 'package.json');
+      assert.ok(Object.hasOwn(versions, ref));
+      return { data: JSON.stringify({
+        dependencies: { foo: versions[ref] },
+        ...(reverted && ref === headSha ? { description: 'Updated metadata' } : {}),
+      }) };
+    });
+
+    assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), reverted ? { status: 'up-to-date' } : {
+      status: 'pending',
+      changedSources: [],
+      dependencyUpdates: [{ pkg: 'foo', from: '1.0.0', to: '1.1.0' }],
+      compareUrl: `https://github.com/owner/repo/compare/${tagSha}...${headSha}`,
+    });
+    assert.deepEqual(contents.mock.calls.map(({ arguments: [{ ref }] }) => ref), [headSha, mergeBaseSha]);
+  });
+}
+
 for (const scenario of ['duplicate head read', 'baseline read', 'baseline parse']) {
   test(`checks a manifest-only production bump with a ${scenario} failure`, async (t) => {
     const { repos } = getOctokit();
