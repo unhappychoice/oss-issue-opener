@@ -10,9 +10,10 @@ const issuePath = '/repos/unhappychoice/oss-issue-opener/issues';
 const head = 'a'.repeat(40);
 const base = 'b'.repeat(40);
 
-for (const scenario of ['before scan', 'before comparison', 'during comparison', 'before publication', 'unavailable at publication', 'missing at publication', 'public']) {
+for (const scenario of ['before scan', 'before comparison', 'during comparison', 'replaced during comparison', 'before publication', 'replaced at publication', 'unavailable at publication', 'missing at publication', 'public']) {
   test(`handles source visibility ${scenario}`, async (t) => {
     let visibility = 'public';
+    let id = 42;
     let baseRead = false;
     let comparisons = 0;
     let lookups = 0;
@@ -29,7 +30,7 @@ for (const scenario of ['before scan', 'before comparison', 'during comparison',
       };
       assert.equal(new Headers(options.headers).get('authorization'), 'token test-token');
       if (pathname === '/users/unhappychoice/repos') {
-        const listing = [{ ...publicRepository, full_name: fullName, default_branch: 'main' }];
+        const listing = [{ ...publicRepository, id, full_name: fullName, default_branch: 'main' }];
         if (scenario === 'before scan') visibility = 'private';
         return Response.json(listing);
       }
@@ -37,7 +38,7 @@ for (const scenario of ['before scan', 'before comparison', 'during comparison',
       if (pathname === sourcePath) {
         if (visibility === 'unavailable') return Response.json({ message: 'Unavailable' }, { status: 503 });
         if (visibility === 'missing') return Response.json({});
-        const metadata = Response.json({ private: visibility === 'private', visibility });
+        const metadata = Response.json({ id, private: visibility === 'private', visibility });
         if (scenario === 'before comparison' && baseRead) visibility = 'private';
         return metadata;
       }
@@ -48,7 +49,8 @@ for (const scenario of ['before scan', 'before comparison', 'during comparison',
           return Response.json({ number: 1, labels: issue.labels }, { status: 201 });
         }
         lookups++;
-        if (scenario.endsWith('at publication')) visibility = scenario.split(' ')[0];
+        if (scenario === 'replaced at publication') id++;
+        else if (scenario.endsWith('at publication')) visibility = scenario.split(' ')[0];
         if (scenario === 'before publication') visibility = 'private';
         return json([]);
       }
@@ -66,6 +68,7 @@ for (const scenario of ['before scan', 'before comparison', 'during comparison',
       if (pathname.startsWith(`${sourcePath}/compare/`)) {
         comparisons++;
         if (scenario === 'during comparison') visibility = 'private';
+        if (scenario === 'replaced during comparison') id++;
         return Response.json({ files: [{ filename: 'src/example.ts' }], commits: [] });
       }
       if (pathname === `${sourcePath}/contents/` || pathname === `${sourcePath}/contents`) {
@@ -74,7 +77,7 @@ for (const scenario of ['before scan', 'before comparison', 'during comparison',
       assert.fail(`Unexpected GitHub endpoint: ${pathname}`);
     });
 
-    if (['before comparison', 'during comparison'].includes(scenario)) {
+    if (['before comparison', 'during comparison', 'replaced during comparison'].includes(scenario)) {
       await assert.rejects(runChecks(undefined, false), (error) => {
         assert.match(error.errors[0].cause.message, /Public visibility could not be confirmed/);
         return true;
@@ -84,7 +87,7 @@ for (const scenario of ['before scan', 'before comparison', 'during comparison',
     }
 
     assert.equal(comparisons, ['before scan', 'before comparison'].includes(scenario) ? 0 : 1);
-    assert.equal(lookups, ['before scan', 'before comparison', 'during comparison'].includes(scenario) ? 0 : 1);
+    assert.equal(lookups, ['before scan', 'before comparison', 'during comparison', 'replaced during comparison'].includes(scenario) ? 0 : 1);
     assert.equal(published.length, scenario === 'public' ? 1 : 0);
     if (scenario === 'public') {
       assert.deepEqual(published[0].labels, ['pending-release']);

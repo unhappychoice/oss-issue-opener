@@ -1,4 +1,5 @@
 export interface Repository {
+  id?: number;
   fullName: string;
   defaultBranch?: string | null;
 }
@@ -24,12 +25,13 @@ export interface CIStatus {
   status: CIStatusType;
   failedChecks: FailedCheck[];
   endpointErrors?: unknown[];
-  recovery?: { sha: string; passedChecks: CheckIdentity[] };
+  recovery?: { repositoryId?: number; sha: string; passedChecks: CheckIdentity[] };
 }
 
 export type IssueType = 'ci-failure' | 'pending-release';
 
 export interface PendingIssue {
+  repositoryId?: number;
   type: IssueType;
   repo: string;
   title: string;

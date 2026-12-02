@@ -1,4 +1,4 @@
-import { getAuthenticatedLogin, getDefaultBranchHead, isPublicRepository, listOrgRepos } from './github.js';
+import { getAuthenticatedLogin, getDefaultBranchHead, isPublicRepository, listOrgRepos, withSourceRepository } from './github.js';
 import { detectProjectTypes } from './project-type.js';
 import { checkCIStatus, checkPendingRelease } from './checker.js';
 import { createConcurrencyLimiter } from './concurrency-limiter.js';
@@ -39,7 +39,8 @@ export const runChecks = async (
       for await (const repo of deps.listOrgRepos(org)) {
         const position = repoCount++;
         const task = scan(() => attempt(
-          `${repo.fullName}: repository investigation`, failures, () => checkRepo(repo, deps, failures, recoveries, alertJobNames?.get(repo.fullName)), []
+          `${repo.fullName}: repository investigation`, failures,
+          () => withSourceRepository(repo.id, () => checkRepo(repo, deps, failures, recoveries, alertJobNames?.get(repo.fullName))), []
         )).then((issues) => {
           if (issues.length > 0) issuesByPosition.set(position, issues);
           scans.delete(task);
@@ -101,13 +102,14 @@ const recordFailure = (target: string, failures: Error[], cause: unknown): void 
 const log = (icon: string, msg: string) => console.log(`  ${icon} ${msg}`);
 
 const checkRepo = async (
-  { fullName, defaultBranch: listedBranch }: Repository, deps: Dependencies, failures: Error[],
+  { id, fullName, defaultBranch: listedBranch }: Repository, deps: Dependencies, failures: Error[],
   recoveries: Map<string, NonNullable<CIStatus['recovery']>>, recoveryJobNames: ReadonlySet<string> | undefined
 ): Promise<PendingIssue[]> => {
   if (deps.isPublicRepository && !await deps.isPublicRepository(fullName)) {
     log('⚪', `Skipped ${fullName}: public visibility could not be confirmed`);
     return [];
   }
+  const source = id === undefined ? {} : { repositoryId: id };
   const [owner, repo] = fullName.split('/') as [string, string];
   let head: ReturnType<typeof getDefaultBranchHead> | undefined;
   const getHead = () => head ??= getDefaultBranchHead(owner, repo, listedBranch);
@@ -121,9 +123,9 @@ const checkRepo = async (
       const ciIcons = { success: '✅', failure: '❌', pending: '⏳', 'no-ci': '⚪', 'no-branch': '⚪', incomplete: '⚠️' };
       log(ciIcons[ciResult.status], `CI: ${ciResult.status}`);
 
-      if (ciResult.status === 'success' && ciResult.recovery) recoveries.set(fullName, ciResult.recovery);
+      if (ciResult.status === 'success' && ciResult.recovery) recoveries.set(fullName, { ...ciResult.recovery, ...source });
       return ciResult.status === 'failure'
-        ? [buildCIFailureIssue(fullName, ciResult.failedChecks, !ciResult.endpointErrors?.length)]
+        ? [{ ...buildCIFailureIssue(fullName, ciResult.failedChecks, !ciResult.endpointErrors?.length), ...source }]
         : [];
     }, []),
 
@@ -149,7 +151,7 @@ const checkRepo = async (
         return [];
       }
       log('📦', 'Release: pending');
-      return [buildPendingReleaseIssue(fullName, releaseStatus.changedSources, releaseStatus.dependencyUpdates, releaseStatus.compareUrl)];
+      return [{ ...buildPendingReleaseIssue(fullName, releaseStatus.changedSources, releaseStatus.dependencyUpdates, releaseStatus.compareUrl), ...source }];
     }, []),
   ]);
 

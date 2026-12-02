@@ -309,10 +309,10 @@ test('scans repositories during pagination and drains queued scans after a listi
   mock.method(client.users, 'getByUsername', async () => ({ data: { type: 'User' } }));
   mock.method(client.paginate, 'iterator', async function* (_route, { username }) {
     if (username !== 'unhappychoice') return;
-    yield { data: firstPage.map((full_name) => ({ full_name, default_branch: 'main' })) };
+    yield { data: firstPage.map((full_name, index) => ({ id: index + 1, full_name, default_branch: 'main' })) };
     pageTwoRequested.resolve();
     await pageTwo.promise;
-    yield { data: names.slice(8).map((full_name) => ({ full_name, default_branch: 'main' })) };
+    yield { data: names.slice(8).map((full_name, index) => ({ id: index + 9, full_name, default_branch: 'main' })) };
     throw listingFailure;
   });
 
@@ -1019,10 +1019,10 @@ const kotlinBuild = 'dependencies { implementation("org.example:kotlin:1.1") }';
     const client = getOctokit();
     mock.method(client.users, 'getByUsername', async () => ({ data: { type: accountType } }));
     const listed = Array.from({ length: 100 }, (_, index) => ({
-      full_name: `owner/repo-${index}`, default_branch: `listed-${index}`,
+      id: index + 1, full_name: `owner/repo-${index}`, default_branch: `listed-${index}`,
     }));
     const missing = [undefined, null, ''].map((default_branch, index) => ({
-      full_name: `owner/fallback-${index}`, default_branch,
+      id: 101 + index, full_name: `owner/fallback-${index}`, default_branch,
     }));
     const iterator = mockCheckRunIterator(mock, async function* (route, params) {
       if (route === client.checks.listForRef) {
@@ -1033,8 +1033,8 @@ const kotlinBuild = 'dependencies { implementation("org.example:kotlin:1.1") }';
       assert.equal(params.per_page, 100);
       if ((params.username ?? params.org) !== 'unhappychoice') return;
       yield { data: listed };
-      yield { data: [...missing, ...['archived', 'private', 'fork'].map((flag) => ({
-        full_name: `owner/${flag}`, default_branch: 'ignored', [flag]: true,
+      yield { data: [...missing, ...['archived', 'private', 'fork'].map((flag, index) => ({
+        id: 104 + index, full_name: `owner/${flag}`, default_branch: 'ignored', [flag]: true,
       }))] };
     });
     const lookup = mock.method(repos, 'get', async () => ({ data: { default_branch: 'fallback' } }));

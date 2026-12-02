@@ -98,8 +98,8 @@ test('CLI reports a stalled CI page and submits findings from another repository
         });
       }
       if (pathname === '/users/unhappychoice/repos') {
-        return Response.json(['stalled', 'completed'].map((repo) => ({
-          full_name: 'unhappychoice/' + repo, default_branch: 'main',
+        return Response.json(['stalled', 'completed'].map((repo, index) => ({
+          id: index + 1, full_name: 'unhappychoice/' + repo, default_branch: 'main',
         })));
       }
       if (pathname === '/repos/unhappychoice/oss-issue-opener/issues' && method === 'POST') {
@@ -108,7 +108,7 @@ test('CLI reports a stalled CI page and submits findings from another repository
       if (['/repos', '/releases', '/tags', '/issues'].some((suffix) => pathname.endsWith(suffix))) return Response.json([]);
       if (pathname.startsWith('/users/')) return Response.json({ type: 'User' });
       if (['/repos/unhappychoice/stalled', '/repos/unhappychoice/completed'].includes(pathname)) {
-        return Response.json({ private: false, visibility: 'public' });
+        return Response.json({ id: pathname.endsWith('/stalled') ? 1 : 2, private: false, visibility: 'public' });
       }
       if (pathname.endsWith('/branches/main')) {
         return Response.json({ commit: { sha: '${sha}', commit: { tree: { sha: 'tree' } } } });

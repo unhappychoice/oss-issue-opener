@@ -1,9 +1,14 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Octokit } from '@octokit/rest';
 import { createConcurrencyLimiter } from './concurrency-limiter.js';
 import type { CISource, Repository } from './types.js';
 
-let octokit: Octokit;
 const REQUEST_TIMEOUT_MS = 30_000;
+let octokit: Octokit;
+const sourceRepository = new AsyncLocalStorage<number | undefined>();
+
+export const withSourceRepository = <T>(id: number | undefined, action: () => T): T =>
+  sourceRepository.run(id, action);
 
 export const initOctokit = (token: string, requestTimeoutMs = REQUEST_TIMEOUT_MS): void => {
   const client = new Octokit({ auth: token });
@@ -30,7 +35,7 @@ export const initOctokit = (token: string, requestTimeoutMs = REQUEST_TIMEOUT_MS
     const name = parts.join('/');
     const checkVisibility = () => route === 'repos'
       ? isPublicRepository(name)
-      : hasPublicVisibility(() => client.request(`GET /${source}`, visibilityOptions));
+      : hasPublicVisibility(() => client.request(`GET /${source}`, visibilityOptions), sourceRepository.getStore());
     await requirePublicRepository(name, checkVisibility);
     options.request = { ...options.request, redirect: 'error' };
     const response = await request(options);
@@ -50,21 +55,22 @@ export const getOctokit = (): Octokit => {
   return octokit;
 };
 
-export const isPublicRepository = (fullName: string): Promise<boolean> => {
+export const isPublicRepository = (fullName: string, id = sourceRepository.getStore()): Promise<boolean> => {
   const match = /^([\w.-]+)\/([\w.-]+)$/.exec(fullName);
   if (!match) return Promise.resolve(false);
   const [, owner, repo] = match;
-  return hasPublicVisibility(() => getOctokit().repos.get({ owner, repo, ...visibilityOptions }));
+  return hasPublicVisibility(() => getOctokit().repos.get({ owner, repo, ...visibilityOptions }), id);
 };
 
 const visibilityOptions = { headers: { 'cache-control': 'no-cache' }, request: { redirect: 'error' } } as const;
 
 const hasPublicVisibility = async (
-  load: () => Promise<{ data: { visibility?: string; private: boolean } }>
+  load: () => Promise<{ data: { visibility?: string; private: boolean; id?: number } }>,
+  id: number | undefined
 ): Promise<boolean> => {
   try {
     const { data } = await load();
-    return data.visibility === 'public' && data.private === false;
+    return data.visibility === 'public' && data.private === false && (id === undefined || data.id === id);
   } catch {
     return false;
   }
@@ -75,7 +81,7 @@ const requirePublicRepository = async (source: string, checkVisibility: () => Pr
 };
 
 // Forks are excluded: their releases and CI belong to the upstream project.
-const isMaintained = (repo: any): boolean => !repo.archived && !repo.private && !repo.fork;
+const isMaintained = (repo: any): boolean => !repo.archived && !repo.private && !repo.fork && Number.isSafeInteger(repo.id);
 
 export async function* listOrgRepos(name: string): AsyncGenerator<Repository> {
   const { data: user } = await getOctokit().users.getByUsername({ username: name });
@@ -86,7 +92,7 @@ export async function* listOrgRepos(name: string): AsyncGenerator<Repository> {
       : [getOctokit().repos.listForUser, { username: name, per_page: 100, type: 'owner' }];
 
   for await (const response of getOctokit().paginate.iterator(endpoint as any, params as any)) {
-    yield* (response.data as any[]).filter(isMaintained).map((r) => ({ fullName: r.full_name, defaultBranch: r.default_branch }));
+    yield* (response.data as any[]).filter(isMaintained).map((r) => ({ id: r.id, fullName: r.full_name, defaultBranch: r.default_branch }));
   }
 }
 
@@ -653,14 +659,15 @@ export const completeIssue = async (
 
 export const updateIssueBody = async (
   owner: string, repo: string, issue_number: number,
-  revise: (issue: Awaited<ReturnType<Octokit['issues']['get']>>['data']) => string | undefined | Promise<string | undefined>
-): Promise<boolean> => {
+  revise: (issue: Awaited<ReturnType<Octokit['issues']['get']>>['data']) => string | null | undefined | Promise<string | null | undefined>
+): Promise<'ineligible' | 'unchanged' | 'updated'> => {
   const client = getOctokit();
   const params = { owner, repo, issue_number };
   const body = await revise((await client.issues.get(params)).data);
-  if (body === undefined) return false;
+  if (body === undefined) return 'ineligible';
+  if (body === null) return 'unchanged';
   await client.issues.update({ ...params, body });
-  return true;
+  return 'updated';
 };
 
 export const createIssue = async (

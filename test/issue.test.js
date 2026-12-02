@@ -412,6 +412,31 @@ test('creates a new alert when the matching recovery candidate was authored by s
   assert.equal(create.mock.callCount(), 1);
 });
 
+for (const { scenario, changes, shouldCreate } of [
+  { scenario: 'closed since listing', changes: { state: 'closed' }, shouldCreate: true },
+  { scenario: 'relabeled since listing', changes: { labels: [{ name: 'bug' }] }, shouldCreate: true },
+  { scenario: 'still eligible with the failure already recorded', changes: {}, shouldCreate: false },
+]) {
+  test(`revalidates a renamed recovery candidate that is ${scenario}`, async (t) => {
+    const notification = buildCIFailureIssue('owner/repo', [{ name: 'build', source: 'check', workflowId: 1 }]);
+    const listed = {
+      number: 1, title: 'Investigate build failure', body: notification.body,
+      labels: [{ name: 'ci-failure' }], state: 'open', user: { login: 'bot' },
+    };
+    const { attempts } = setup(t, async ({ labels }) => ({ data: { number: 2, labels } }), [listed]);
+    const client = getOctokit();
+    t.mock.method(client.users, 'getAuthenticated', async () => ({ data: { login: 'bot' } }));
+    const get = t.mock.method(client.issues, 'get', async () => ({ data: { ...listed, ...changes } }));
+    const update = t.mock.method(client.issues, 'update', async () => {});
+
+    await createIssuesInBatch([notification]);
+
+    assert.equal(get.mock.callCount(), 1);
+    assert.equal(update.mock.callCount(), 0);
+    assert.deepEqual(attempts.mock.calls.map(({ arguments: [input] }) => input.title), shouldCreate ? [notification.title] : []);
+  });
+}
+
 test('resolves when creation succeeds and skips existing issues', async (t) => {
   const { attempts, logs, errors } = setup(t, async () => ({ data: { number: 42, labels: ['ci-failure'] } }), [
     { title: issue('owner/a').title, number: 1 },
@@ -471,19 +496,24 @@ test('a subsequent batch skips notifications created by the preceding batch', as
   assert.equal(logs.mock.calls.filter(({ arguments: [message] }) => message.includes('[skip]')).length, 2);
 });
 
-test('skips updating an edited CI alert when its source is private', async (t) => {
-  const repo = 'owner/repo';
-  const initial = buildCIFailureIssue(repo, [{ name: 'build', source: 'check', workflowId: 1, url: '' }]);
-  const edited = initial.body.replace('**Actions**', '**Workflow history**') + '\n';
-  const alerts = setupAlertUpdate(t, {
-    number: 1, title: initial.title, body: edited, labels: ['ci-failure'], state: 'open',
+for (const [scenario, metadata] of [
+  ['private', { id: 42, private: true, visibility: 'private' }],
+  ['replaced by a public repository', { id: 43, private: false, visibility: 'public' }],
+]) {
+  test(`skips updating an edited CI alert when its source is ${scenario}`, async (t) => {
+    const repo = 'owner/repo';
+    const initial = buildCIFailureIssue(repo, [{ name: 'build', source: 'check', workflowId: 1, url: '' }]);
+    const edited = initial.body.replace('**Actions**', '**Workflow history**') + '\n';
+    const alerts = setupAlertUpdate(t, {
+      number: 1, title: initial.title, body: edited, labels: ['ci-failure'], state: 'open',
+    });
+    getOctokit().repos.get.mock.mockImplementation(async () => ({ data: metadata }));
+
+    const next = buildCIFailureIssue(repo, [{ name: 'lint', source: 'status', publisherId: 2, url: '' }]);
+    await createIssuesInBatch([{ ...next, repositoryId: 42 }]);
+
+    assert.equal(alerts[0].body, edited);
+    assert.equal(getOctokit().repos.get.mock.callCount(), 1);
+    assert.equal(getOctokit().issues.update.mock.callCount(), 0);
   });
-  getOctokit().repos.get.mock.mockImplementation(async () => ({ data: { private: true, visibility: 'private' } }));
-
-  const next = buildCIFailureIssue(repo, [{ name: 'lint', source: 'status', publisherId: 2, url: '' }]);
-  await createIssuesInBatch([next]);
-
-  assert.equal(alerts[0].body, edited);
-  assert.equal(getOctokit().repos.get.mock.callCount(), 1);
-  assert.equal(getOctokit().issues.update.mock.callCount(), 0);
-});
+}

@@ -1,4 +1,4 @@
-import { completeIssue, createIssue, getAuthenticatedLogin, getDefaultBranchHead, isPublicRepository, listOpenIssueDetails, updateIssueBody } from './github.js';
+import { completeIssue, createIssue, getAuthenticatedLogin, getDefaultBranchHead, isPublicRepository, listOpenIssueDetails, updateIssueBody, withSourceRepository } from './github.js';
 import { checkCIStatus } from './checker.js';
 import type { CIStatus, DependencyUpdate, FailedCheck, IssueType, PendingIssue } from './types.js';
 import { ISSUE_REPO } from './types.js';
@@ -76,7 +76,7 @@ export const closeRecoveredCIAlerts = async (
       const url = `https://github.com/${repo}/commit/${recovery.sha}`;
       const closed = await completeIssue(issueOwner, issueRepo, number, author,
         `CI recovery verified on the default branch at [\`${recovery.sha}\`](${url}). All checks recorded in this alert passed.`,
-        async (issue) => {
+        (issue) => withSourceRepository(recovery.repositoryId, async () => {
           const current = recordedChecks(issue, author);
           if (current?.repo !== repo) return false;
 
@@ -90,7 +90,7 @@ export const closeRecoveredCIAlerts = async (
 
           const latest = await getDefaultBranchHead(owner, name);
           return latest.status === 'found' && latest.head.sha === recovery.sha && await isPublicRepository(repo);
-        });
+        }));
       if (closed) console.log(`  [closed] ${alert.title} (#${number})`);
     } catch (cause) {
       failures.push(new Error(`Failed to complete CI alert #${number}`, { cause }));
@@ -108,12 +108,18 @@ const checksPassed = (checks: string[], recovery: NonNullable<CIStatus['recovery
 const recordedChecks = (
   issue: Awaited<ReturnType<typeof listCIAlerts>>[number], author: string
 ): { repo: string; checks: string[] } | undefined => {
+  const recorded = eligibleRecoveryMarker(issue, author);
+  return recorded?.checks.length ? recorded : undefined;
+};
+
+const eligibleRecoveryMarker = (
+  issue: Awaited<ReturnType<typeof listCIAlerts>>[number], author: string
+): { repo: string; checks: string[] } | undefined => {
   const { state, user, labels, body, pull_request } = issue;
   if (state !== 'open' || pull_request || user?.login !== author || !labels.some((label) =>
     (typeof label === 'string' ? label : label.name) === 'ci-failure')) return undefined;
 
-  const recorded = readRecoveryMarker(body);
-  return recorded?.checks.length ? recorded : undefined;
+  return readRecoveryMarker(body);
 };
 
 const readRecoveryMarker = (body: string | null | undefined) => {
@@ -254,16 +260,18 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
       let updated = false;
       if (candidates.length > 0) {
         const author = await (login ??= getAuthenticatedLogin());
-        for (const { title, number, user, checks } of candidates) {
+        for (const { title, number, user } of candidates) {
           if (user !== undefined && user?.login !== author) continue;
-          duplicate = true;
-          if (!checks.length) continue;
           try {
-            if (await recordSubsequentFailures(number, issue, author)) {
+            const result = await recordSubsequentFailures(number, issue, author);
+            if (result === 'ineligible') continue;
+            duplicate = true;
+            if (result === 'updated') {
               updated = true;
               console.log(`  [updated] ${title} (#${number})`);
             }
           } catch (cause) {
+            duplicate = true;
             failures.push(new Error(`Failed to update CI alert #${number}`, { cause }));
             console.error(`  [failed] Updating CI alert #${number}`, cause);
           }
@@ -274,7 +282,7 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
         continue;
       }
 
-      if (!await isPublicRepository(issue.repo)) {
+      if (!await isPublicRepository(issue.repo, issue.repositoryId)) {
         console.log(`  [skip] ${issue.title} (public visibility could not be confirmed)`);
         continue;
       }
@@ -321,10 +329,11 @@ const fitUpdatedRecoveryMarker = (prefix: string, repo: string, checks: string[]
   return prefix + formatRecoveryMarker(repo, []).slice(2);
 };
 
-const recordSubsequentFailures = (number: number, issue: PendingIssue, author: string): Promise<boolean> =>
+const recordSubsequentFailures = (number: number, issue: PendingIssue, author: string) =>
   updateIssueBody(issueOwner, issueRepo, number, async (current) => {
-    const recorded = recordedChecks(current, author);
+    const recorded = eligibleRecoveryMarker(current, author);
     if (recorded?.repo !== issue.repo || !current.body) return undefined;
+    if (!recorded.checks.length) return null;
 
     const incoming = readRecoveryMarker(issue.body);
     const checks = incoming?.repo === issue.repo && incoming.checks.length
@@ -333,5 +342,6 @@ const recordSubsequentFailures = (number: number, issue: PendingIssue, author: s
     const trailingWhitespace = current.body.slice(body.length);
     const prefix = body.slice(0, body.lastIndexOf('\n') + 1);
     const updated = fitUpdatedRecoveryMarker(prefix, issue.repo, checks, ISSUE_BODY_LIMIT - trailingWhitespace.length);
-    return updated !== body && await isPublicRepository(issue.repo) ? updated + trailingWhitespace : undefined;
+    if (updated === body) return null;
+    return await isPublicRepository(issue.repo, issue.repositoryId) ? updated + trailingWhitespace : null;
   });
