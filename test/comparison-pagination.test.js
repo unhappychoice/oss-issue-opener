@@ -116,7 +116,9 @@ for (const path of ['docs/readme.md', 'src/index.ts', 'Gemfile.lock', null]) {
 
 test('finishes on an empty page after an exactly full page', async (t) => {
   const compare = t.mock.method(getOctokit().repos, 'compareCommits', async ({ page }) => ({
-    data: { commits: page === 1 ? commits(100) : [] },
+    data: page === 1
+      ? { merge_base_commit: { sha: commitSha('merge-base') }, commits: commits(100) }
+      : { commits: [] },
   }));
 
   const head = { sha: commitSha('main'), treeSha: 'head-tree' };
@@ -124,6 +126,7 @@ test('finishes on an empty page after an exactly full page', async (t) => {
   assert.equal(compare.mock.callCount(), 1);
   assert.deepEqual(comparison, {
     baseSha: commitSha('v1'),
+    mergeBaseSha: commitSha('merge-base'),
     headSha: commitSha('main'),
     files: [],
   });
@@ -143,7 +146,7 @@ test('returns no changed files or commits for matching SHAs without comparing', 
   const sha = commitSha('v1');
   const { getCommitPages, ...comparison } = await compareCommits('owner', 'repo', 'v1', { sha, treeSha: 'head-tree' });
 
-  assert.deepEqual(comparison, { baseSha: sha, headSha: sha, files: [] });
+  assert.deepEqual(comparison, { baseSha: sha, mergeBaseSha: sha, headSha: sha, files: [] });
   assert.equal((await getCommitPages().next()).done, true);
   assert.equal(compare.mock.callCount(), 0);
 });
