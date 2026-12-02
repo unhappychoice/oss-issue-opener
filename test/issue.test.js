@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { getOctokit, initOctokit } from '../dist/github.js';
 import { buildCIFailureIssue, buildPendingReleaseIssue, createIssuesInBatch } from '../dist/issue.js';
+import { mockPublicRepository } from './helpers/github.mjs';
 import { recoveryCheckKey } from '../dist/recovery-key.js';
 
 const setup = (t, create, existing = []) => {
   initOctokit('test-token');
+  mockPublicRepository(t.mock);
   t.mock.method(getOctokit(), 'paginate', async () => existing);
   const attempts = t.mock.method(getOctokit().issues, 'create', create);
   const logs = t.mock.method(console, 'log', () => {});
@@ -18,6 +20,7 @@ const issue = (repo) => buildCIFailureIssue(repo, []);
 
 const setupAlertUpdate = (t, alert, author = 'bot') => {
   initOctokit('test-token');
+  mockPublicRepository(t.mock);
   const client = getOctokit();
   const alerts = [{ ...alert, user: { login: author } }];
   t.mock.method(client, 'paginate', async () => alerts);
@@ -32,6 +35,7 @@ const setupAlertUpdate = (t, alert, author = 'bot') => {
 
 const setupAlertsUpdate = (t, initialAlerts, authenticatedAs = 'bot') => {
   initOctokit('test-token');
+  mockPublicRepository(t.mock);
   const client = getOctokit();
   const alerts = initialAlerts.map((alert) => ({ ...alert }));
   t.mock.method(client, 'paginate', async () => alerts);
@@ -169,46 +173,46 @@ test('limits dependency updates while preserving confirmed source changes and li
 test('continues after a failed creation and reports successes and failures', async (t) => {
   const cause = new Error('HTTP 503');
   const { attempts, logs, errors } = setup(t, async ({ title }) => {
-    if (title === issue('a').title) throw cause;
+    if (title === issue('owner/a').title) throw cause;
     return { data: { number: 42, labels: [{ name: 'ci-failure' }] } };
   });
 
-  await assert.rejects(createIssuesInBatch([issue('b'), issue('a')]), (error) => {
+  await assert.rejects(createIssuesInBatch([issue('owner/b'), issue('owner/a')]), (error) => {
     assert.ok(error instanceof AggregateError);
     assert.equal(error.errors.length, 1);
     assert.equal(error.errors[0].cause, cause);
-    assert.match(error.errors[0].message, /\[CI Failure\] a/);
+    assert.match(error.errors[0].message, /\[CI Failure\] owner\/a/);
     return true;
   });
-  assert.deepEqual(attempts.mock.calls.map(({ arguments: [input] }) => input.title), [issue('a').title, issue('b').title]);
-  assert.ok(logs.mock.calls.some(({ arguments: [message] }) => message.includes('[created] [CI Failure] b (#42)')));
-  assert.equal(errors.mock.calls[0].arguments[0], '  [failed] [CI Failure] a');
+  assert.deepEqual(attempts.mock.calls.map(({ arguments: [input] }) => input.title), [issue('owner/a').title, issue('owner/b').title]);
+  assert.ok(logs.mock.calls.some(({ arguments: [message] }) => message.includes('[created] [CI Failure] owner/b (#42)')));
+  assert.equal(errors.mock.calls[0].arguments[0], '  [failed] [CI Failure] owner/a');
 });
 
 test('reports the issue number when a successful create response lacks the expected label', async (t) => {
-  const { attempts, logs, errors } = setup(t, async ({ title }) => title === issue('a').title
+  const { attempts, logs, errors } = setup(t, async ({ title }) => title === issue('owner/a').title
     ? { status: 201, data: { number: 41, labels: [] } }
     : { status: 201, data: { number: 42, labels: [{ name: 'ci-failure' }] } });
 
-  await assert.rejects(createIssuesInBatch([issue('a'), issue('b')]), (error) => {
+  await assert.rejects(createIssuesInBatch([issue('owner/a'), issue('owner/b')]), (error) => {
     assert.ok(error instanceof AggregateError);
     assert.equal(error.errors.length, 1);
-    assert.match(error.errors[0].message, /\[CI Failure\] a/);
+    assert.match(error.errors[0].message, /\[CI Failure\] owner\/a/);
     assert.match(error.errors[0].cause.message, /#41.*ci-failure/);
     return true;
   });
   assert.equal(attempts.mock.callCount(), 2);
   assert.deepEqual(logs.mock.calls.map(({ arguments: [message] }) => message)
-    .filter((message) => message.includes('[created]')), ['  [created] [CI Failure] b (#42)']);
+    .filter((message) => message.includes('[created]')), ['  [created] [CI Failure] owner/b (#42)']);
   assert.equal(errors.mock.callCount(), 1);
   const [message, cause] = errors.mock.calls[0].arguments;
-  assert.equal(message, '  [failed] [CI Failure] a');
+  assert.equal(message, '  [failed] [CI Failure] owner/a');
   assert.match(cause.message, /#41.*ci-failure/);
 });
 
 test('aggregates all creation failures after attempting every issue', async (t) => {
   const { attempts } = setup(t, async () => { throw new Error('HTTP 503'); });
-  await assert.rejects(createIssuesInBatch([issue('a'), issue('b')]), (error) => {
+  await assert.rejects(createIssuesInBatch([issue('owner/a'), issue('owner/b')]), (error) => {
     assert.ok(error instanceof AggregateError);
     assert.equal(error.errors.length, 2);
     assert.match(error.message, /Issue batch failed with 2 errors/);
@@ -435,11 +439,11 @@ for (const { scenario, changes, shouldCreate } of [
 
 test('resolves when creation succeeds and skips existing issues', async (t) => {
   const { attempts, logs, errors } = setup(t, async () => ({ data: { number: 42, labels: ['ci-failure'] } }), [
-    { title: issue('a').title, number: 1 },
+    { title: issue('owner/a').title, number: 1 },
   ]);
-  await createIssuesInBatch([issue('a'), issue('b')]);
+  await createIssuesInBatch([issue('owner/a'), issue('owner/b')]);
   assert.equal(attempts.mock.callCount(), 1);
-  assert.equal(attempts.mock.calls[0].arguments[0].title, issue('b').title);
+  assert.equal(attempts.mock.calls[0].arguments[0].title, issue('owner/b').title);
   assert.ok(logs.mock.calls.some(({ arguments: [message] }) => message.includes('[skip]')));
   assert.equal(errors.mock.callCount(), 0);
 });
@@ -491,3 +495,25 @@ test('a subsequent batch skips notifications created by the preceding batch', as
   assert.equal(attempts.mock.callCount(), 2);
   assert.equal(logs.mock.calls.filter(({ arguments: [message] }) => message.includes('[skip]')).length, 2);
 });
+
+for (const [scenario, metadata] of [
+  ['private', { id: 42, private: true, visibility: 'private' }],
+  ['replaced by a public repository', { id: 43, private: false, visibility: 'public' }],
+]) {
+  test(`skips updating an edited CI alert when its source is ${scenario}`, async (t) => {
+    const repo = 'owner/repo';
+    const initial = buildCIFailureIssue(repo, [{ name: 'build', source: 'check', workflowId: 1, url: '' }]);
+    const edited = initial.body.replace('**Actions**', '**Workflow history**') + '\n';
+    const alerts = setupAlertUpdate(t, {
+      number: 1, title: initial.title, body: edited, labels: ['ci-failure'], state: 'open',
+    });
+    getOctokit().repos.get.mock.mockImplementation(async () => ({ data: metadata }));
+
+    const next = buildCIFailureIssue(repo, [{ name: 'lint', source: 'status', publisherId: 2, url: '' }]);
+    await createIssuesInBatch([{ ...next, repositoryId: 42 }]);
+
+    assert.equal(alerts[0].body, edited);
+    assert.equal(getOctokit().repos.get.mock.callCount(), 1);
+    assert.equal(getOctokit().issues.update.mock.callCount(), 0);
+  });
+}

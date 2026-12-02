@@ -4,7 +4,7 @@ import { runChecks } from '../dist/runner.js';
 import { checkCIStatus, checkPendingRelease } from '../dist/checker.js';
 import { getOctokit, listOrgRepos, MAX_MANIFEST_BYTES, MAX_REPOSITORY_MANIFEST_BYTES } from '../dist/github.js';
 import { detectProjectTypes } from '../dist/project-type.js';
-import { commitSha, initMockOctokit, mockCheckRunIterator, mockCommitFiles, npmLockResponse } from './helpers/github.mjs';
+import { commitSha, initMockOctokit, mockCheckRunIterator, mockCommitFiles, mockPublicRepository, npmLockResponse, publicRepository } from './helpers/github.mjs';
 
 beforeEach(() => {
   mock.method(console, 'log', () => {});
@@ -309,10 +309,10 @@ test('scans repositories during pagination and drains queued scans after a listi
   mock.method(client.users, 'getByUsername', async () => ({ data: { type: 'User' } }));
   mock.method(client.paginate, 'iterator', async function* (_route, { username }) {
     if (username !== 'unhappychoice') return;
-    yield { data: firstPage.map((full_name) => ({ full_name, default_branch: 'main' })) };
+    yield { data: firstPage.map((full_name, index) => ({ id: index + 1, full_name, default_branch: 'main' })) };
     pageTwoRequested.resolve();
     await pageTwo.promise;
-    yield { data: names.slice(8).map((full_name) => ({ full_name, default_branch: 'main' })) };
+    yield { data: names.slice(8).map((full_name, index) => ({ id: index + 9, full_name, default_branch: 'main' })) };
     throw listingFailure;
   });
 
@@ -521,7 +521,7 @@ test('shares default branch heads per repository and refreshes them on each scan
 
 test('submits unrelated alerts when gemspecs exceed the repository manifest budget', async () => {
   const repos = stubInvestigations();
-  mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   const countAtLimit = MAX_REPOSITORY_MANIFEST_BYTES / MAX_MANIFEST_BYTES;
   const names = Array.from({ length: countAtLimit * 4 }, (_, index) => ({ name: `gem-${index}.gemspec` }));
   const chunk = new TextEncoder().encode('#'.padEnd(MAX_MANIFEST_BYTES));
@@ -914,6 +914,7 @@ test('notifies about a production bump in a 1.5 MB manifest at the compared head
     ? { data: [{ name: 'package.json' }] }
     : getContent(params));
   const manifest = '{"dependencies":{"lodash":"4.17.21"}}'.padEnd(1.5 * 1024 * 1024);
+  mockPublicRepository(mock);
   const fetchManifest = mock.method(globalThis, 'fetch', async (url, { headers }) => {
     const { pathname, searchParams } = new URL(url);
     assert.equal(pathname, '/repos/owner/repo/contents/package.json');
@@ -949,7 +950,7 @@ test('notifies about a production bump in a 1.5 MB manifest at the compared head
 test('reuses one root listing per repository after finding a tag baseline', async () => {
   const repos = stubInvestigations([]);
   const tags = mock.method(repos, 'listTags', async () => ({ data: [{ name: 'v1' }] }));
-  mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   mockCommitFiles(mock, ['Gemfile.lock']);
   mock.method(repos, 'compareCommits', async () => ({ data: {
     files: [{ filename: 'Gemfile.lock' }],
@@ -1018,10 +1019,10 @@ const kotlinBuild = 'dependencies { implementation("org.example:kotlin:1.1") }';
     const client = getOctokit();
     mock.method(client.users, 'getByUsername', async () => ({ data: { type: accountType } }));
     const listed = Array.from({ length: 100 }, (_, index) => ({
-      full_name: `owner/repo-${index}`, default_branch: `listed-${index}`,
+      id: index + 1, full_name: `owner/repo-${index}`, default_branch: `listed-${index}`,
     }));
     const missing = [undefined, null, ''].map((default_branch, index) => ({
-      full_name: `owner/fallback-${index}`, default_branch,
+      id: 101 + index, full_name: `owner/fallback-${index}`, default_branch,
     }));
     const iterator = mockCheckRunIterator(mock, async function* (route, params) {
       if (route === client.checks.listForRef) {
@@ -1032,8 +1033,8 @@ const kotlinBuild = 'dependencies { implementation("org.example:kotlin:1.1") }';
       assert.equal(params.per_page, 100);
       if ((params.username ?? params.org) !== 'unhappychoice') return;
       yield { data: listed };
-      yield { data: [...missing, ...['archived', 'private', 'fork'].map((flag) => ({
-        full_name: `owner/${flag}`, default_branch: 'ignored', [flag]: true,
+      yield { data: [...missing, ...['archived', 'private', 'fork'].map((flag, index) => ({
+        id: 104 + index, full_name: `owner/${flag}`, default_branch: 'ignored', [flag]: true,
       }))] };
     });
     const lookup = mock.method(repos, 'get', async () => ({ data: { default_branch: 'fallback' } }));

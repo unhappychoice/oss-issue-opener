@@ -6,10 +6,11 @@ import {
   getOctokit, listOpenIssues, listWorkflowIds,
 } from '../dist/github.js';
 import { buildCIFailureIssue, buildPendingReleaseIssue, createIssuesInBatch } from '../dist/issue.js';
-import { initMockOctokit, mockCheckRunIterator } from './helpers/github.mjs';
+import { initMockOctokit, mockCheckRunIterator, mockPublicRepository } from './helpers/github.mjs';
 
 beforeEach(() => {
   initMockOctokit('test-token');
+  mockPublicRepository(mock);
   mock.method(console, 'log', () => {});
   mock.method(console, 'error', () => {});
 });

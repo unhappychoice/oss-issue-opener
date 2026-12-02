@@ -1,4 +1,4 @@
-import { completeIssue, createIssue, getAuthenticatedLogin, getDefaultBranchHead, listOpenIssueDetails, updateIssueBody } from './github.js';
+import { completeIssue, createIssue, getAuthenticatedLogin, getDefaultBranchHead, isPublicRepository, listOpenIssueDetails, updateIssueBody, withSourceRepository } from './github.js';
 import { checkCIStatus } from './checker.js';
 import type { CIStatus, DependencyUpdate, FailedCheck, IssueType, PendingIssue } from './types.js';
 import { ISSUE_REPO } from './types.js';
@@ -76,7 +76,7 @@ export const closeRecoveredCIAlerts = async (
       const url = `https://github.com/${repo}/commit/${recovery.sha}`;
       const closed = await completeIssue(issueOwner, issueRepo, number, author,
         `CI recovery verified on the default branch at [\`${recovery.sha}\`](${url}). All checks recorded in this alert passed.`,
-        async (issue) => {
+        (issue) => withSourceRepository(recovery.repositoryId, async () => {
           const current = recordedChecks(issue, author);
           if (current?.repo !== repo) return false;
 
@@ -89,8 +89,8 @@ export const closeRecoveredCIAlerts = async (
           if (fresh.status !== 'success' || !fresh.recovery || !checksPassed(current.checks, fresh.recovery)) return false;
 
           const latest = await getDefaultBranchHead(owner, name);
-          return latest.status === 'found' && latest.head.sha === recovery.sha;
-        });
+          return latest.status === 'found' && latest.head.sha === recovery.sha && await isPublicRepository(repo);
+        }));
       if (closed) console.log(`  [closed] ${alert.title} (#${number})`);
     } catch (cause) {
       failures.push(new Error(`Failed to complete CI alert #${number}`, { cause }));
@@ -282,6 +282,10 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
         continue;
       }
 
+      if (!await isPublicRepository(issue.repo, issue.repositoryId)) {
+        console.log(`  [skip] ${issue.title} (public visibility could not be confirmed)`);
+        continue;
+      }
       const num = await createIssue(issueOwner, issueRepo, issue.title, issue.body, [issue.type]);
       titles.add(issue.title);
       if (issue.type === 'ci-failure') {
@@ -326,7 +330,7 @@ const fitUpdatedRecoveryMarker = (prefix: string, repo: string, checks: string[]
 };
 
 const recordSubsequentFailures = (number: number, issue: PendingIssue, author: string) =>
-  updateIssueBody(issueOwner, issueRepo, number, (current) => {
+  updateIssueBody(issueOwner, issueRepo, number, async (current) => {
     const recorded = eligibleRecoveryMarker(current, author);
     if (recorded?.repo !== issue.repo || !current.body) return undefined;
     if (!recorded.checks.length) return null;
@@ -338,5 +342,6 @@ const recordSubsequentFailures = (number: number, issue: PendingIssue, author: s
     const trailingWhitespace = current.body.slice(body.length);
     const prefix = body.slice(0, body.lastIndexOf('\n') + 1);
     const updated = fitUpdatedRecoveryMarker(prefix, issue.repo, checks, ISSUE_BODY_LIMIT - trailingWhitespace.length);
-    return updated === body ? null : updated + trailingWhitespace;
+    if (updated === body) return null;
+    return await isPublicRepository(issue.repo, issue.repositoryId) ? updated + trailingWhitespace : null;
   });
