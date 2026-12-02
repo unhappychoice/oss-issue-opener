@@ -15,13 +15,14 @@ export const checkCIStatus = async (
   owner: string,
   repo: string,
   getHead = () => getDefaultBranchHead(owner, repo),
-  verifyRecovery = false
+  recoveryJobNames?: ReadonlySet<string>
 ): Promise<CIStatus> => {
   const result = await getHead();
   if (result.status === 'no-branch') return { status: 'no-branch', failedChecks: [] };
   if (result.status === 'no-head') return { status: 'no-ci', failedChecks: [] };
 
   const { sha } = result.head;
+  const verifyRecovery = recoveryJobNames !== undefined;
   const results = await Promise.all([
     collectCIResults(getCommitStatus(owner, repo, sha), verifyRecovery),
     collectCIResults(getCheckRuns(owner, repo, sha), verifyRecovery),
@@ -40,9 +41,10 @@ export const checkCIStatus = async (
   if (endpointErrors.length > 0) return { status: 'incomplete', failedChecks: [], endpointErrors };
   if (results.some(({ hasPending }) => hasPending)) return { status: 'pending', failedChecks: [] };
   if (!results.some(({ hasRelevant }) => hasRelevant)) return { status: 'no-ci', failedChecks: [] };
-  if (!verifyRecovery) return { status: 'success', failedChecks: [] };
+  if (recoveryJobNames === undefined) return { status: 'success', failedChecks: [] };
 
-  const candidates = results.flatMap(({ recovery }) => recovery);
+  const candidates = results.flatMap(({ recovery }) => recovery)
+    .filter(({ source, context }) => source === 'status' || recoveryJobNames.has(context));
   const passingJobNames = new Set(candidates
     .filter(({ passed, workflowSuiteId }) => passed && workflowSuiteId !== undefined)
     .map(({ context }) => context));
@@ -139,7 +141,7 @@ export const checkPendingRelease = async (
   const result = await getHead();
   if (result.status !== 'found') return { status: result.status };
 
-  const { baseSha, headSha, files, getCommitPages } = await compareCommits(
+  const { baseSha, mergeBaseSha, headSha, files, getCommitPages } = await compareCommits(
     owner, repo, `refs/tags/${latestTag}`, result.head
   );
   if (files.length === 0) return { status: 'up-to-date' };
@@ -157,7 +159,7 @@ export const checkPendingRelease = async (
   const loadManifest = createNodeManifestLoader(owner, repo, headSha, budget);
   const { dependencyUpdates, lookupErrors } = await findDependencyUpdates(
     owner, repo, getCommitPages, dependencyTypes, headSha, getPinnedContents, budget, loadManifest,
-    createNpmDependencyChangeChecker(owner, repo, baseSha, headSha, files, budget, loadManifest)
+    createNpmDependencyChangeChecker(owner, repo, mergeBaseSha, headSha, files, budget, loadManifest)
   );
 
   const compareUrl = `https://github.com/${owner}/${repo}/compare/${baseSha}...${headSha}`;
