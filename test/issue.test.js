@@ -408,6 +408,31 @@ test('creates a new alert when the matching recovery candidate was authored by s
   assert.equal(create.mock.callCount(), 1);
 });
 
+for (const { scenario, changes, shouldCreate } of [
+  { scenario: 'closed since listing', changes: { state: 'closed' }, shouldCreate: true },
+  { scenario: 'relabeled since listing', changes: { labels: [{ name: 'bug' }] }, shouldCreate: true },
+  { scenario: 'still eligible with the failure already recorded', changes: {}, shouldCreate: false },
+]) {
+  test(`revalidates a renamed recovery candidate that is ${scenario}`, async (t) => {
+    const notification = buildCIFailureIssue('owner/repo', [{ name: 'build', source: 'check', workflowId: 1 }]);
+    const listed = {
+      number: 1, title: 'Investigate build failure', body: notification.body,
+      labels: [{ name: 'ci-failure' }], state: 'open', user: { login: 'bot' },
+    };
+    const { attempts } = setup(t, async ({ labels }) => ({ data: { number: 2, labels } }), [listed]);
+    const client = getOctokit();
+    t.mock.method(client.users, 'getAuthenticated', async () => ({ data: { login: 'bot' } }));
+    const get = t.mock.method(client.issues, 'get', async () => ({ data: { ...listed, ...changes } }));
+    const update = t.mock.method(client.issues, 'update', async () => {});
+
+    await createIssuesInBatch([notification]);
+
+    assert.equal(get.mock.callCount(), 1);
+    assert.equal(update.mock.callCount(), 0);
+    assert.deepEqual(attempts.mock.calls.map(({ arguments: [input] }) => input.title), shouldCreate ? [notification.title] : []);
+  });
+}
+
 test('resolves when creation succeeds and skips existing issues', async (t) => {
   const { attempts, logs, errors } = setup(t, async () => ({ data: { number: 42, labels: ['ci-failure'] } }), [
     { title: issue('a').title, number: 1 },
