@@ -38,7 +38,7 @@ const workflows = [
 const passedLint = { context: 'lint', state: 'success', creator: { login: 'ci-bot', id: 42 } };
 
 const setup = (t, {
-  alerts = [alert], runs = [passedBuild], statuses = [passedLint], checksError, listError, closeError, commentError,
+  alerts = [alert], runs = [passedBuild], statuses = [passedLint], checksError, suiteProbeError, listError, closeError, commentError,
   persistIssues = false, workflowError, authError, login = author, existingComments = [], currentAlert = (issue) => issue, staleListing = false,
   workflowPages = workflowError ? [] : [workflows],
   getHead = () => sha,
@@ -89,6 +89,9 @@ const setup = (t, {
     yield { data: getRuns(comments.length) };
     if (checksError) throw checksError;
   });
+  if (suiteProbeError) {
+    client.checks.listSuitesForRef.mock.mockImplementation(async () => { throw suiteProbeError; });
+  }
   t.mock.method(client.issues, 'create', async ({ title, body, labels }) => {
     const issue = { ...alert, number: alerts.length + 1, title, body, labels };
     alerts.push(issue);
@@ -200,6 +203,21 @@ test('closes only a matching open alert and records the checked commit once', as
     assert.deepEqual(events.map((event) => Array.isArray(event) ? event[0] : event),
       afterComments ? ['list', 'comment'] : ['list']);
   });
+});
+
+test('keeps the alert open when verified checks pass but the suite probe fails', async (t) => {
+  const suiteProbeError = Object.assign(new Error('Check suite probe unavailable'), { status: 503 });
+  const getRuns = t.mock.fn(() => [passedBuild]);
+  const { run, events } = setup(t, { suiteProbeError, getRuns });
+  const result = await checkCIStatus('owner', 'project', undefined, true);
+  assert.deepEqual(result, { status: 'incomplete', failedChecks: [], endpointErrors: [suiteProbeError] });
+
+  await assert.rejects(run(true), (error) => {
+    assert.equal(error.errors[0].cause, suiteProbeError);
+    return true;
+  });
+  assert.equal(getRuns.mock.callCount(), 2);
+  assert.deepEqual(events, ['list']);
 });
 
 test('reports incomplete CI data during revalidation and skips recovery writes', async (t) => {

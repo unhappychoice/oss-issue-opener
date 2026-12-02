@@ -312,11 +312,23 @@ export async function listWorkflowIds(
 async function* listCheckRunPages(owner: string, repo: string, ref: string) {
   const client = getOctokit();
   const params = { owner, repo, ref, per_page: 100 };
-  const firstPage = await client.checks.listSuitesForRef(params);
-  const { total_count: totalCount } = firstPage.data;
-  if (totalCount === undefined) throw new Error('Check suite count unavailable');
-  if (totalCount <= 1000) {
-    for await (const { data: runs } of client.paginate.iterator(client.checks.listForRef, params)) yield runs;
+  let firstPage: Awaited<ReturnType<typeof client.checks.listSuitesForRef>> | undefined;
+  let probeFailure: { error: unknown } | undefined;
+  try {
+    const page = await client.checks.listSuitesForRef(params);
+    if (page.data.total_count === undefined) throw new Error('Check suite count unavailable');
+    firstPage = page;
+  } catch (error) {
+    probeFailure = { error };
+  }
+  if (!firstPage || firstPage.data.total_count <= 1000) {
+    try {
+      for await (const { data: runs } of client.paginate.iterator(client.checks.listForRef, params)) yield runs;
+    } catch (error) {
+      if (!probeFailure) throw error;
+      throw new AggregateError([probeFailure.error, error], 'Check suite probe and ref-level check run listing failed');
+    }
+    if (probeFailure) throw probeFailure.error;
     return;
   }
 
