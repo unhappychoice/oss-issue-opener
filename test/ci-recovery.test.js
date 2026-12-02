@@ -280,6 +280,7 @@ test('skips the recovery comment if the branch advances while refreshing CI', as
   ['skipped job from the same workflow', 'build', 'skipped', { ...workflows[2], workflow_id: 10 }, [1, 2], false],
   ['skipped job with an unresolved suite', 'build', 'skipped', undefined, [1, 2], false],
   ['skipped job with a different name', 'test', 'skipped', workflows[2], [1], true],
+  ['passing job with an unrecorded name', 'test', 'success', workflows[2], [1], true],
 ].forEach(([description, name, conclusion, laterWorkflow, pages, closesAlert]) => {
   test(`verifies recovery with a ${description} across workflow pages`, async (t) => {
     const firstPage = Array.from({ length: 100 }, (_, index) => ({
@@ -296,6 +297,33 @@ test('skips the recovery comment if the branch advances while refreshing CI', as
     const expectedPages = closesAlert ? [...pages, ...pages, ...pages] : pages;
     assert.deepEqual(workflowRuns.mock.calls.map(({ arguments: [params] }) => params.page), expectedPages);
   });
+});
+
+test('closes a status-only alert without requesting workflows for passing Actions jobs', async (t) => {
+  const statusOnlyBody = buildCIFailureIssue(repo, [checks[1]]).body;
+  const { run, events, workflowRuns } = setup(t, {
+    alerts: [{ ...alert, body: statusOnlyBody }],
+    runs: [passedBuild, { ...otherBuild, name: passedLint.context }],
+  });
+  await run(true);
+  assert.deepEqual(events.map((event) => typeof event === 'string' ? event : event[0]), ['list', 'comment', 'close']);
+  assert.equal(workflowRuns.mock.callCount(), 0);
+});
+
+test('limits workflow lookups to the current alert when its recorded jobs change', async (t) => {
+  const updatedBody = buildCIFailureIssue(repo, [{ ...checks[0], name: 'test', workflowId: 20 }]).body;
+  const firstPage = Array.from({ length: 100 }, (_, index) => ({
+    check_suite_id: 1000 + index, workflow_id: 30,
+  }));
+  firstPage[0] = workflows[2];
+  const { run, events, workflowRuns } = setup(t, {
+    runs: [passedBuild, { ...otherBuild, name: 'test' }],
+    currentAlert: (issue) => ({ ...issue, body: updatedBody }),
+    workflowPages: [firstPage, [workflows[1]]],
+  });
+  await run(true);
+  assert.deepEqual(events.map((event) => typeof event === 'string' ? event : event[0]), ['list', 'comment', 'close']);
+  assert.deepEqual(workflowRuns.mock.calls.map(({ arguments: [params] }) => params.page), [1, 2, 1, 1]);
 });
 
 test('records the workflow identity of a failing job for recovery on a later suite', async (t) => {

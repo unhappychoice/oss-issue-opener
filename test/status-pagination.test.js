@@ -35,7 +35,7 @@ const sha = 'a'.repeat(40);
       };
     });
 
-    assert.deepEqual(await checkCIStatus('owner', 'repo', undefined, true), {
+    assert.deepEqual(await checkCIStatus('owner', 'repo', undefined, new Set()), {
       status: state,
       failedChecks: state === 'failure'
         ? [
