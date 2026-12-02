@@ -2,7 +2,7 @@ import { completeIssue, createIssue, getAuthenticatedLogin, getDefaultBranchHead
 import { checkCIStatus } from './checker.js';
 import type { CIStatus, DependencyUpdate, FailedCheck, IssueType, PendingIssue } from './types.js';
 import { ISSUE_REPO } from './types.js';
-import { normalizeRecoveryCheckKey, recoveryCheckKey } from './recovery-key.js';
+import { normalizeRecoveryCheckKey, recordedActionsJobNames, recoveryCheckKey } from './recovery-key.js';
 
 const [issueOwner, issueRepo] = ISSUE_REPO.split('/') as [string, string];
 const ISSUE_BODY_LIMIT = 65_536;
@@ -45,11 +45,17 @@ export const buildPendingReleaseIssue = (
 
 export const listCIAlerts = async () => listOpenIssueDetails(issueOwner, issueRepo, 'ci-failure');
 
-export const getCIAlertRepositories = (alerts: Awaited<ReturnType<typeof listCIAlerts>>, author: string): Set<string> =>
-  new Set(alerts.flatMap((alert) => {
+export const getCIAlertJobNames = (alerts: Awaited<ReturnType<typeof listCIAlerts>>, author: string): Map<string, Set<string>> => {
+  const jobNamesByRepo = new Map<string, Set<string>>();
+  for (const alert of alerts) {
     const recorded = recordedChecks(alert, author);
-    return recorded ? [recorded.repo] : [];
-  }));
+    if (!recorded) continue;
+    const names = jobNamesByRepo.get(recorded.repo) ?? new Set<string>();
+    recordedActionsJobNames(recorded.checks).forEach((name) => names.add(name));
+    jobNamesByRepo.set(recorded.repo, names);
+  }
+  return jobNamesByRepo;
+};
 
 export const closeRecoveredCIAlerts = async (
   alerts: Awaited<ReturnType<typeof listCIAlerts>>,
@@ -78,7 +84,7 @@ export const closeRecoveredCIAlerts = async (
           const head = await getDefaultBranchHead(owner, name);
           if (head.status !== 'found' || head.head.sha !== recovery.sha) return false;
 
-          const fresh = await checkCIStatus(owner, name, async () => head, true);
+          const fresh = await checkCIStatus(owner, name, async () => head, new Set(recordedActionsJobNames(current.checks)));
           if (fresh.endpointErrors?.length) throw new AggregateError(fresh.endpointErrors, 'CI recovery lookup failed');
           if (fresh.status !== 'success' || !fresh.recovery || !checksPassed(current.checks, fresh.recovery)) return false;
 
