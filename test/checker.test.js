@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { checkPendingRelease } from '../dist/checker.js';
 import { getOctokit } from '../dist/github.js';
 import { buildPendingReleaseIssue } from '../dist/issue.js';
-import { commitSha, initMockOctokit, mockCommitFiles, npmLockResponse } from './helpers/github.mjs';
+import { commitSha, initMockOctokit, mockCommitFiles, npmLockResponse, publicRepository } from './helpers/github.mjs';
 
 initMockOctokit('test-token');
 
@@ -12,7 +12,7 @@ const prefixes = ['Bump', 'chore(deps): bump', 'fix(deps): bump', 'chore: bump',
 const stubRepository = (t, message, paths = ['package-lock.json'], headVersion = '22.0.1') => {
   const repos = getOctokit().repos;
   t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1.0.0' }] }));
-  t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   mockCommitFiles(t.mock, paths);
   t.mock.method(repos, 'compareCommits', async () => ({
     data: {

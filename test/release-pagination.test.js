@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { checkPendingRelease } from '../dist/checker.js';
 import { getLatestRelease, getOctokit } from '../dist/github.js';
-import { commitSha, initMockOctokit } from './helpers/github.mjs';
+import { commitSha, initMockOctokit, publicRepository } from './helpers/github.mjs';
 
 beforeEach(() => initMockOctokit('test-token'));
 
@@ -12,7 +12,7 @@ const published = { tag_name: 'v1.0.0', draft: false };
 test('reports source changes against the published release when a draft points to HEAD', async (t) => {
   const repos = getOctokit().repos;
   t.mock.method(repos, 'listReleases', async () => ({ data: [draft, published] }));
-  t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   const compare = t.mock.method(repos, 'compareCommits', async ({ base }) => ({ data: {
     files: base === commitSha(`refs/tags/${published.tag_name}`) ? [{ filename: 'src/index.ts' }] : [],
     commits: [],

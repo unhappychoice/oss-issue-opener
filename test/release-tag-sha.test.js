@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkPendingRelease } from '../dist/checker.js';
 import { compareCommits, initOctokit } from '../dist/github.js';
-import { commitSha } from './helpers/github.mjs';
+import { commitSha, publicRepository } from './helpers/github.mjs';
 
 const shaMediaType = 'application/vnd.github.sha';
 
@@ -15,6 +15,7 @@ for (const [tag, atHead] of [['v1-annotated', true], ['v1-lightweight', false]])
     const requests = [];
     t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
       const { pathname } = new URL(url);
+      if (pathname === '/repos/owner/repo') return Response.json(publicRepository);
       requests.push(pathname);
       if (pathname === '/repos/owner/repo/releases') return Response.json([{ tag_name: tag }]);
       if (pathname === basePath) {
@@ -39,10 +40,11 @@ for (const [tag, atHead] of [['v1-annotated', true], ['v1-lightweight', false]])
 
 test('rejects an unexpected JSON response when resolving a release tag', async (t) => {
   const sha = commitSha('release-commit');
-  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ sha }));
+  const fetch = t.mock.method(globalThis, 'fetch', async (url) =>
+    Response.json(new URL(url).pathname === '/repos/owner/repo' ? publicRepository : { sha }));
   initOctokit('test-token');
 
   await assert.rejects(compareCommits('owner', 'repo', 'refs/tags/v1', { sha, treeSha: 'head-tree' }),
     { message: 'Expected a commit SHA for owner/repo@refs/tags/v1' });
-  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fetch.mock.callCount(), 3);
 });

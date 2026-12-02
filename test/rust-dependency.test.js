@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isProductionDependency } from '../dist/dependency.js';
-import { getOctokit, initOctokit } from '../dist/github.js';
+import { getOctokit } from '../dist/github.js';
+import { initMockOctokit } from './helpers/github.mjs';
 
-initOctokit('test-token');
+initMockOctokit('test-token');
 
 const workspaceAlias = '[workspace.dependencies]\njson = { package = "serde_json", version = "1" }';
 

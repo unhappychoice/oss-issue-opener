@@ -43,6 +43,7 @@ const setup = (t, {
   workflowPages = workflowError ? [] : [workflows],
   getHead = () => sha,
   getRuns = () => runs,
+  getVisibility = () => 'public',
   commentPages = function* (comments) { yield comments; },
   beforeBodyUpdate = () => {},
 } = {}) => {
@@ -59,7 +60,10 @@ const setup = (t, {
     if (authError) throw authError;
     return { data: { login } };
   });
-  t.mock.method(client.repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  t.mock.method(client.repos, 'get', async () => {
+    const visibility = getVisibility();
+    return { data: { default_branch: 'main', private: visibility === 'private', visibility } };
+  });
   t.mock.method(client.repos, 'getBranch', async () => {
     const head = getHead(comments.length);
     return { data: { commit: { sha: head, commit: { tree: { sha } } } } };
@@ -203,6 +207,24 @@ test('closes only a matching open alert and records the checked commit once', as
     assert.deepEqual(events.map((event) => Array.isArray(event) ? event[0] : event),
       afterComments ? ['list', 'comment'] : ['list']);
   });
+});
+
+test('skips the recovery comment if the repository becomes private while refreshing CI', async (t) => {
+  let verifying = false;
+  let visibility = 'public';
+  const { run, events } = setup(t, {
+    currentAlert: (issue) => {
+      verifying = true;
+      return issue;
+    },
+    getRuns: () => {
+      if (verifying) visibility = 'private';
+      return [passedBuild];
+    },
+    getVisibility: () => visibility,
+  });
+  await run(true);
+  assert.deepEqual(events, ['list']);
 });
 
 test('keeps the alert open when verified checks pass but the suite probe fails', async (t) => {

@@ -86,14 +86,15 @@ const runCLIWithCIFailures = (endpoint, hasFailure) => {
             return Response.json({ message: 'Repository listing unavailable' }, { status: 503 });
           }
           const headers = ${failListing} ? { link: '<https://api.github.com/users/unhappychoice/repos?page=2>; rel="next"' } : {};
-          return Response.json([{ full_name: 'unhappychoice/example', default_branch: 'main' }], { headers });
+          return Response.json([{ id: 1, full_name: 'unhappychoice/example', default_branch: 'main' }], { headers });
         }
         if (${failListing} && pathname === '/users/irasutoya-tools/repos') {
-          return Response.json([{ full_name: 'irasutoya-tools/example', default_branch: 'main' }]);
+          return Response.json([{ id: 2, full_name: 'irasutoya-tools/example', default_branch: 'main' }]);
         }
         if (pathname.startsWith('/users/')) {
           return Response.json(pathname.endsWith('/repos') ? [] : { type: 'User' });
         }
+        if (pathname.endsWith('/example')) return Response.json({ id: pathname.startsWith('/repos/unhappychoice/') ? 1 : 2, private: false, visibility: 'public' });
         if (pathname.endsWith('/example/branches/main')) {
           return Response.json({ commit: { sha: '${sha}', commit: { tree: { sha: 'head-tree' } } } });
         }

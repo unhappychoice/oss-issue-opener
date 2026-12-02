@@ -4,8 +4,14 @@ import { getOctokit, initOctokit } from '../../dist/github.js';
 
 export const commitSha = (ref) => createHash('sha1').update(ref).digest('hex');
 
+export const publicRepository = { private: false, visibility: 'public' };
+
+export const mockPublicRepository = (tracker) =>
+  tracker.method(getOctokit().repos, 'get', async () => ({ data: publicRepository }));
+
 export const initMockOctokit = (token) => {
   initOctokit(token);
+  mockPublicRepository(mock);
   mock.method(getOctokit().repos, 'getBranch', async ({ branch }) => ({
     data: { commit: { sha: commitSha(`heads/${branch}`), commit: { tree: { sha: 'head-tree' } } } },
   }));
@@ -35,7 +41,7 @@ export const mockRubyRepository = (gemspec, gemfile = '') => {
     data: path === '' ? [{ name: 'example.gemspec' }, { name: 'Gemfile' }] : path.endsWith('.gemspec') ? gemspec : gemfile,
   }));
   mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-  mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+  mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
   mockCommitFiles(mock, ['Gemfile.lock']);
   mock.method(repos, 'compareCommits', async ({ repo }) => ({ data: {
     files: [{ filename: 'Gemfile.lock' }],
