@@ -599,14 +599,15 @@ export const completeIssue = async (
 
 export const updateIssueBody = async (
   owner: string, repo: string, issue_number: number,
-  revise: (issue: Awaited<ReturnType<Octokit['issues']['get']>>['data']) => string | undefined
-): Promise<boolean> => {
+  revise: (issue: Awaited<ReturnType<Octokit['issues']['get']>>['data']) => string | null | undefined
+): Promise<'ineligible' | 'unchanged' | 'updated'> => {
   const client = getOctokit();
   const params = { owner, repo, issue_number };
   const body = revise((await client.issues.get(params)).data);
-  if (body === undefined) return false;
+  if (body === undefined) return 'ineligible';
+  if (body === null) return 'unchanged';
   await client.issues.update({ ...params, body });
-  return true;
+  return 'updated';
 };
 
 export const createIssue = async (
