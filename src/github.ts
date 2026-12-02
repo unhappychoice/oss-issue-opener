@@ -498,7 +498,13 @@ export const compareCommits = async (
   repo: string,
   base: string,
   head: BranchHead
-): Promise<{ baseSha: string; headSha: string; files: string[]; getCommitPages: () => AsyncGenerator<ComparedCommit[]> }> => {
+): Promise<{
+  baseSha: string;
+  mergeBaseSha: string;
+  headSha: string;
+  files: string[];
+  getCommitPages: () => AsyncGenerator<ComparedCommit[]>;
+}> => {
   const { repos } = getOctokit();
   const { data: resolvedBase } = await repos.getCommit({
     owner, repo, ref: base, headers: { accept: 'application/vnd.github.sha' },
@@ -508,7 +514,9 @@ export const compareCommits = async (
   }
   const endpoints = { owner, repo, base: resolvedBase, head: head.sha };
   const { base: baseSha, head: headSha } = endpoints;
-  if (baseSha === headSha) return { baseSha, headSha, files: [], getCommitPages: async function* () { yield* []; } };
+  if (baseSha === headSha) {
+    return { baseSha, mergeBaseSha: baseSha, headSha, files: [], getCommitPages: async function* () { yield* []; } };
+  }
 
   const per_page = 100;
   const { data } = await repos.compareCommits({ ...endpoints, per_page, page: 1 });
@@ -525,7 +533,7 @@ export const compareCommits = async (
     }
   }
 
-  return { baseSha, headSha, files, getCommitPages };
+  return { baseSha, mergeBaseSha: data.merge_base_commit?.sha ?? baseSha, headSha, files, getCommitPages };
 };
 
 export const listOpenIssues = async (
