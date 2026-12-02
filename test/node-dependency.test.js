@@ -15,7 +15,7 @@ for (const scenario of ['diverged', 'reverted', 'ancestor']) {
     const headSha = commitSha('heads/main');
     const reverted = scenario === 'reverted';
     t.mock.method(repos, 'listReleases', async () => ({ data: [{ tag_name: 'v1' }] }));
-    t.mock.method(repos, 'get', async () => ({ data: { default_branch: 'main' } }));
+    t.mock.method(repos, 'get', async () => ({ data: { ...publicRepository, default_branch: 'main' } }));
     mockCommitFiles(t.mock, ['package.json']);
     t.mock.method(repos, 'compareCommits', async () => ({ data: {
       merge_base_commit: { sha: mergeBaseSha },
