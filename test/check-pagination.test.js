@@ -309,15 +309,19 @@ test('indexes same-named checks across pages and preserves the order of survivin
   });
 });
 
-test('preserves the original HTTP 409 error from the first check-suite page', async (t) => {
+test('preserves the original HTTP 409 error after falling back to ref-level check runs', async (t) => {
   initOctokit('test-token');
   const octokit = getOctokit();
   t.mock.method(octokit.repos, 'listCommitStatusesForRef', async () => ({ data: [] }));
   const error = Object.assign(new Error('Check suite listing unavailable'), { status: 409 });
+  const paths = [];
   octokit.hook.wrap('request', async (_request, options) => {
     const { url } = octokit.request.endpoint.parse(options);
-    assert.ok(new URL(url).pathname.endsWith('/check-suites'), url);
-    throw error;
+    const { pathname } = new URL(url);
+    paths.push(pathname);
+    if (pathname.endsWith('/check-suites')) throw error;
+    assert.ok(pathname.endsWith('/check-runs'), url);
+    return { status: 200, url, headers: {}, data: { total_count: 0, check_runs: [] } };
   });
 
   const getHead = async () => ({ status: 'found', head: { sha, treeSha: 'head-tree' } });
@@ -325,4 +329,8 @@ test('preserves the original HTTP 409 error from the first check-suite page', as
   assert.equal(result.status, 'incomplete');
   assert.equal(result.endpointErrors.length, 1);
   assert.equal(result.endpointErrors[0], error);
+  assert.deepEqual(paths, [
+    `/repos/owner/repo/commits/${sha}/check-suites`,
+    `/repos/owner/repo/commits/${sha}/check-runs`,
+  ]);
 });
