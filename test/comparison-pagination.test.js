@@ -114,10 +114,22 @@ for (const path of ['docs/readme.md', 'src/index.ts', 'Gemfile.lock', null]) {
   });
 }
 
+test('rejects a release comparison with no file list on the first page', async (t) => {
+  const repos = stubRelease(t);
+  const compare = t.mock.method(repos, 'compareCommits', async () => ({
+    data: { commits: [{ sha: 'source-change', commit: { message: 'fix: update src/index.ts' } }] },
+  }));
+
+  await assert.rejects(checkPendingRelease('owner', 'repo', 'node'), {
+    message: `Cannot establish complete comparison files for owner/repo ${commitSha('refs/tags/v1')}...${commitSha('heads/main')}: missing files on page 1`,
+  });
+  assert.equal(compare.mock.callCount(), 1);
+});
+
 test('finishes on an empty page after an exactly full page', async (t) => {
   const compare = t.mock.method(getOctokit().repos, 'compareCommits', async ({ page }) => ({
     data: page === 1
-      ? { merge_base_commit: { sha: commitSha('merge-base') }, commits: commits(100) }
+      ? { merge_base_commit: { sha: commitSha('merge-base') }, files: [], commits: commits(100) }
       : { commits: [] },
   }));
 
