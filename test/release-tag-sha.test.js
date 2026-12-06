@@ -30,6 +30,7 @@ for (const [tag, atHead] of [['v1-annotated', true], ['v1-lightweight', false]])
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node', async () => ({ status: 'found', head })),
       atHead ? { status: 'up-to-date' } : {
         status: 'pending',
+        release: { tag },
         changedSources: ['src/index.ts'],
         dependencyUpdates: [],
         compareUrl: `https://github.com/owner/repo/compare/${baseSha}...${head.sha}`,

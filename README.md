@@ -141,6 +141,12 @@ lookup error and exits with a nonzero status after processing the batch.
    3,000-file limit, the scanner records a lookup failure and still reports any
    confirmed release changes
 5. Creates an issue if source files changed or production dependencies were updated, including both reasons when applicable
+6. Summarizes the release in the issue body: the latest release tag and its publication date, the
+   number of commits since the release, and the pull requests merged since then. Pull requests are
+   read from merge commit subjects (`Merge pull request #N from ...`) and squash commit subjects
+   ending in `(#N)`; dependency bump pull requests are left to the dependency update list. Only the
+   first 30 pull requests are listed, and `@` mentions and `#N` references in their titles are
+   neutralized so the tracker issue neither pings people nor links unrelated tracker issues
 
 Source changes alone qualify: for example, a change to `src/index.ts` with the commit
 `fix: handle empty input` triggers a pending release notification without any dependency updates.
@@ -168,6 +174,8 @@ All detected issues are collected, sorted by:
 2. Repository name (alphabetically)
 
 Then processed in batch, creating missing issues and updating recovery metadata on existing CI alerts.
+An existing open pending release issue created by the authenticated account keeps its title and labels,
+and its body is rewritten with the latest scan results when they differ.
 Creation failures are logged per issue, and remaining issues are still attempted.
 After the batch, any failures are reported together and the process exits with a nonzero status.
 

@@ -201,6 +201,7 @@ test('shares the root listing between project detection and the Ruby dependency 
       assert.deepEqual(types, ['unknown']);
       assert.deepEqual(await checkPendingRelease(owner, repo, types), sourceChanged ? {
         status: 'pending',
+        release: { tag: 'v1.0.0' },
         changedSources: ['src/main.py'],
         dependencyUpdates: [],
         compareUrl: `https://github.com/${owner}/${repo}/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,

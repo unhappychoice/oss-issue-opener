@@ -7,7 +7,7 @@ import { commitSha, initMockOctokit, mockCommitFiles, npmLockResponse, publicRep
 
 initMockOctokit('test-token');
 
-const prefixes = ['Bump', 'chore(deps): bump', 'fix(deps): bump', 'chore: bump', 'chore(deps)!: bump'];
+const prefixes = ['Bump', 'chore(deps): bump', 'fix(deps): bump', 'chore: bump', 'chore(deps)!: bump', 'chore(deps)(deps): bump'];
 
 const stubRepository = (t, message, paths = ['package-lock.json'], headVersion = '22.0.1') => {
   const repos = getOctokit().repos;
@@ -34,6 +34,7 @@ prefixes.forEach((prefix) => {
 
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), {
       status: 'pending',
+      release: { tag: 'v1.0.0' },
       changedSources: [],
       dependencyUpdates: [{ pkg: '@octokit/rest', from: '21.1.1', to: '22.0.1' }],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,
@@ -109,6 +110,7 @@ test('skips commit file requests for 100 pages of Node development dependency bu
 
     assert.deepEqual(await checkPendingRelease('owner', 'repo', ['node', 'ruby']), changedSources.length > 0 ? {
       status: 'pending',
+      release: { tag: 'v1.0.0' },
       changedSources,
       dependencyUpdates: [],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,
@@ -138,6 +140,7 @@ test('skips commit file requests for 100 pages of Node development dependency bu
 
     const expected = isProduction ? {
       status: 'pending',
+      release: { tag: 'v1.0.0' },
       changedSources: [],
       dependencyUpdates: [{ pkg: 'serde', from: '1.0.218', to: '1.0.219' }],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,
@@ -163,6 +166,7 @@ test('skips commit file requests for 100 pages of Node development dependency bu
 
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'go'), expected === 'pending' ? {
       status: 'pending',
+      release: { tag: 'v1.0.0' },
       changedSources: files,
       dependencyUpdates: [],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,
@@ -182,6 +186,7 @@ test('passes through Markdown-significant characters in changed filenames unesca
 
   assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), {
     status: 'pending',
+    release: { tag: 'v1.0.0' },
     changedSources: [malicious],
     dependencyUpdates: [],
     compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,
@@ -199,6 +204,7 @@ test('detects source changes without dependency updates', async (t) => {
 
   assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), {
     status: 'pending',
+    release: { tag: 'v1.0.0' },
     changedSources: ['src/index.ts'],
     dependencyUpdates: [],
     compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,
@@ -225,6 +231,7 @@ test('detects source changes without dependency updates', async (t) => {
 
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), sources.length > 0 ? {
       status: 'pending',
+      release: { tag: 'v1.0.0' },
       changedSources: sources,
       dependencyUpdates: [],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,
@@ -275,6 +282,7 @@ gem 'rake'`, false],
 
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'ruby'), production ? {
       status: 'pending',
+      release: { tag: 'v1.0.0' },
       changedSources: [],
       dependencyUpdates: [{ pkg, from: '3.1.0', to: '3.1.1' }],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,
@@ -303,6 +311,7 @@ gem 'rake'`, false],
 
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'kotlin'), status === 'pending' ? {
       status,
+      release: { tag: 'v1.0.0' },
       changedSources: [],
       dependencyUpdates: [{ pkg, from: '1.0', to: '2.0' }],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,
@@ -329,6 +338,7 @@ gem 'rake'`, false],
       status: 'up-to-date',
     } : {
       status: 'pending',
+      release: { tag: 'v1.0.0' },
       changedSources: [],
       dependencyUpdates: [{ pkg: 'org.example:bom', from: '1.0', to: '1.1' }],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,
@@ -369,6 +379,7 @@ gem 'rake'`, false],
 
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'kotlin'), production ? {
       status: 'pending',
+      release: { tag: 'v1.0.0' },
       changedSources: [],
       dependencyUpdates: [{ pkg, from, to }],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,

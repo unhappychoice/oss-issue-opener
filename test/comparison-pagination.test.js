@@ -36,6 +36,7 @@ test('detects a production bump after the first 250 commits', async (t) => {
 
   assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), {
     status: 'pending',
+    release: { tag: 'v1' },
     changedSources: [],
     dependencyUpdates: [{ pkg: 'example', from: '1.0.0', to: '2.0.0' }],
     compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1')}...${commitSha('heads/main')}`,
@@ -92,7 +93,7 @@ test('detects the original final production bump and links to the scanned commit
 });
 
 for (const path of ['docs/readme.md', 'src/index.ts', 'Gemfile.lock', null]) {
-  test(`fetches only the first comparison page for ${path ?? 'an empty file list'}`, async (t) => {
+  test(`fetches further comparison pages only to list pull requests for ${path ?? 'an empty file list'}`, async (t) => {
     const repos = stubRelease(t);
     const messages = commits(250);
     const compare = t.mock.method(repos, 'compareCommits', async ({ page, per_page }) => ({
@@ -105,12 +106,13 @@ for (const path of ['docs/readme.md', 'src/index.ts', 'Gemfile.lock', null]) {
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), path === 'src/index.ts'
       ? {
         status: 'pending',
+        release: { tag: 'v1' },
         changedSources: [path],
         dependencyUpdates: [],
         compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1')}...${commitSha('heads/main')}`,
       }
       : { status: 'up-to-date' });
-    assert.equal(compare.mock.callCount(), 1);
+    assert.equal(compare.mock.callCount(), path === 'src/index.ts' ? 3 : 1);
   });
 }
 

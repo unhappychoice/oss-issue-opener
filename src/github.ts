@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Octokit } from '@octokit/rest';
 import { createConcurrencyLimiter } from './concurrency-limiter.js';
-import type { CISource, Repository } from './types.js';
+import type { CISource, LatestRelease, Repository } from './types.js';
 
 const REQUEST_TIMEOUT_MS = 30_000;
 let octokit: Octokit;
@@ -430,16 +430,16 @@ async function loadCheckSuite(client: Octokit, owner: string, repo: string, chec
   });
 }
 
-export const getLatestRelease = async (owner: string, repo: string): Promise<string | null> => {
+export const getLatestRelease = async (owner: string, repo: string): Promise<LatestRelease | null> => {
   for (let page = 1; ; page++) {
     const { data: releases } = await getOctokit().repos.listReleases({ owner, repo, per_page: 100, page });
     const release = releases.find((release) => !release.draft);
-    if (release) return release.tag_name;
+    if (release) return { tag: release.tag_name, ...(release.published_at ? { publishedAt: release.published_at } : {}) };
     if (releases.length < 100) break;
   }
 
   const { data: tags } = await getOctokit().repos.listTags({ owner, repo, per_page: 1 });
-  return tags[0]?.name ?? null;
+  return tags[0] ? { tag: tags[0].name } : null;
 };
 
 const getRootTreeContents = async (owner: string, repo: string, tree_sha?: string): Promise<string[]> => {
@@ -575,6 +575,7 @@ export const compareCommits = async (
   mergeBaseSha: string;
   headSha: string;
   files: string[];
+  totalCommits?: number;
   getCommitPages: () => AsyncGenerator<ComparedCommit[]>;
 }> => {
   const { repos } = getOctokit();
@@ -608,7 +609,8 @@ export const compareCommits = async (
     }
   }
 
-  return { baseSha, mergeBaseSha: data.merge_base_commit?.sha ?? baseSha, headSha, files, getCommitPages };
+  const totalCommits = typeof data.total_commits === 'number' ? { totalCommits: data.total_commits } : {};
+  return { baseSha, mergeBaseSha: data.merge_base_commit?.sha ?? baseSha, headSha, files, ...totalCommits, getCommitPages };
 };
 
 export const listOpenIssues = async (

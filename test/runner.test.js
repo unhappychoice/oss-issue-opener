@@ -25,7 +25,7 @@ const setup = (overrides = {}) => {
       return { status: 'failure', failedChecks: [] };
     },
     checkPendingRelease: async () => ({
-      status: 'pending', changedSources: ['src/example.ts'], dependencyUpdates: [], compareUrl: 'https://example.com/compare',
+      status: 'pending', changedSources: ['src/example.ts'], dependencyUpdates: [], compareUrl: 'https://example.com/compare', release: { tag: 'v1' },
     }),
     createIssuesInBatch: async (issues) => { batches.push(issues); },
     ...overrides,
@@ -504,7 +504,8 @@ test('shares default branch heads per repository and refreshes them on each scan
     .filter(({ arguments: [route] }) => route === getOctokit().checks.listForRef)
     .map(({ arguments: [_, { ref }] }) => ref), expectedHeads);
   const pages = compared.mock.calls.map(({ arguments: [{ head, page }] }) => [head, page]);
-  assert.deepEqual(pages, expectedHeads.map((head) => [head, 1]));
+  assert.deepEqual(pages.filter(([, page]) => page === 1), expectedHeads.map((head) => [head, 1]));
+  assert.deepEqual(pages.filter(([, page]) => page === 2).map(([head]) => head).sort(), [...expectedHeads].sort());
   assert.deepEqual(trees.mock.calls.map(({ arguments: [{ tree_sha }] }) => tree_sha),
     expectedHeads.flatMap((head) => ['merge-base-tree', `${head}-tree`]));
   batches.forEach((issues, scan) => {

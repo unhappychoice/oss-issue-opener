@@ -5,6 +5,7 @@ import { createNodeManifestLoader, createNpmDependencyChangeChecker } from './np
 import { createDependencyLookup } from './dependency.js';
 import { getDependencyProjectTypes, getSourcePatterns } from './project-type.js';
 import { recoveryCheckKey } from './recovery-key.js';
+import { parseBumpCommit, trackPullRequests } from './commit-message.js';
 import type { CheckIdentity, CIStatus, DependencyUpdate, FailedCheck, ProjectType, ReleaseStatus } from './types.js';
 
 // Share the lookup budget across repository scans, including paginated lookups.
@@ -123,11 +124,6 @@ const collectPassedChecks = (results: CIResult[], workflows?: Map<number, number
 
 type GetContents = () => Promise<string[]>;
 
-const parseBumpCommit = (msg: string): DependencyUpdate | null => {
-  const match = msg.match(/^(?:[a-z]+(?:\([^\r\n)]+\))?!?: )?bump (\S+) from (\S+) to (\S+)/i);
-  return match ? { pkg: match[1], from: match[2], to: match[3] } : null;
-};
-
 export const checkPendingRelease = async (
   owner: string,
   repo: string,
@@ -135,14 +131,14 @@ export const checkPendingRelease = async (
   getHead = () => getDefaultBranchHead(owner, repo),
   getContents?: GetContents
 ): Promise<ReleaseStatus> => {
-  const latestTag = await getLatestRelease(owner, repo);
-  if (!latestTag) return { status: 'no-tag' };
+  const release = await getLatestRelease(owner, repo);
+  if (!release) return { status: 'no-tag' };
 
   const result = await getHead();
   if (result.status !== 'found') return { status: result.status };
 
-  const { baseSha, mergeBaseSha, headSha, files, getCommitPages } = await compareCommits(
-    owner, repo, `refs/tags/${latestTag}`, result.head
+  const { baseSha, mergeBaseSha, headSha, files, totalCommits, getCommitPages } = await compareCommits(
+    owner, repo, `refs/tags/${release.tag}`, result.head
   );
   if (files.length === 0) return { status: 'up-to-date' };
 
@@ -157,15 +153,20 @@ export const checkPendingRelease = async (
   const dependencyTypes = types.filter((type) => changedDependencyTypes.includes(type));
   const budget = createManifestBudget(owner, repo);
   const loadManifest = createNodeManifestLoader(owner, repo, headSha, budget);
+  const pullRequests = trackPullRequests(getCommitPages);
   const { dependencyUpdates, lookupErrors } = await findDependencyUpdates(
-    owner, repo, getCommitPages, dependencyTypes, headSha, getPinnedContents, budget, loadManifest,
+    owner, repo, pullRequests.getPages, dependencyTypes, headSha, getPinnedContents, budget, loadManifest,
     createNpmDependencyChangeChecker(owner, repo, mergeBaseSha, headSha, files, budget, loadManifest)
   );
 
   const compareUrl = `https://github.com/${owner}/${repo}/compare/${baseSha}...${headSha}`;
   if (changedSources.length > 0 || dependencyUpdates.length > 0) {
+    if (dependencyTypes.length === 0) await pullRequests.drain();
+    const merged = pullRequests.pullRequests();
     return {
-      status: 'pending', changedSources, dependencyUpdates, compareUrl,
+      status: 'pending', changedSources, dependencyUpdates, compareUrl, release,
+      ...(totalCommits === undefined ? {} : { commitCount: totalCommits }),
+      ...(merged.length > 0 ? { pullRequests: merged } : {}),
       ...(lookupErrors.length > 0 ? { lookupErrors } : {}),
     };
   }

@@ -108,6 +108,7 @@ cases.forEach(([name, content, pkg, expected]) => {
     const result = await checkPendingRelease('owner', 'repo', 'swift');
     assert.deepEqual(result, pending ? {
       status: 'pending',
+      release: { tag: 'v1.0.0' },
       changedSources: [],
       dependencyUpdates: [{ pkg, from: '1.0.0', to: '1.1.0' }],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1.0.0')}...${commitSha('heads/main')}`,

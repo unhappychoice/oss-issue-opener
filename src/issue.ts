@@ -1,11 +1,14 @@
 import { completeIssue, createIssue, getAuthenticatedLogin, getDefaultBranchHead, isPublicRepository, listOpenIssueDetails, updateIssueBody, withSourceRepository } from './github.js';
 import { checkCIStatus } from './checker.js';
-import type { CIStatus, DependencyUpdate, FailedCheck, IssueType, PendingIssue } from './types.js';
+import type { CIStatus, FailedCheck, IssueType, PendingIssue } from './types.js';
 import { ISSUE_REPO } from './types.js';
 import { normalizeRecoveryCheckKey, recordedActionsJobNames, recoveryCheckKey } from './recovery-key.js';
+import { ISSUE_BODY_LIMIT, SUMMARY_LINE, escapeMarkdown, fitBulletList, formatIssueBody, parseHttpUrl } from './issue-format.js';
+import { refreshPendingReleaseIssue } from './release-issue.js';
+
+export { buildPendingReleaseIssue } from './release-issue.js';
 
 const [issueOwner, issueRepo] = ISSUE_REPO.split('/') as [string, string];
-const ISSUE_BODY_LIMIT = 65_536;
 
 const ciFailureLinks = (repo: string): string =>
   `\n\n**Repository**: https://github.com/${repo}\n**Actions**: https://github.com/${repo}/actions`;
@@ -19,27 +22,6 @@ export const buildCIFailureIssue = (repo: string, failedChecks: FailedCheck[], s
     repo,
     title: `[CI Failure] ${repo}`,
     body: formatIssueBody(intro, items, links + (scanComplete ? recoveryMarker(repo, failedChecks) : '')),
-  };
-};
-
-export const buildPendingReleaseIssue = (
-  repo: string,
-  changedSources: string[],
-  dependencyUpdates: DependencyUpdate[],
-  compareUrl: string
-): PendingIssue => {
-  const sources = formatChangedSources(changedSources);
-  const intro = `Changes since last release:\n\n${sources}`;
-  const links = `\n\n**Diff**: ${compareUrl}
-**Releases**: https://github.com/${repo}/releases`;
-  const items = dependencyUpdates.map(({ pkg, from, to }) =>
-    `- ${formatCodeSpan(pkg)} ${formatCodeSpan(from)} -> ${formatCodeSpan(to)}`);
-  const heading = items.length ? `${sources ? '\n' : ''}**Dependency updates:**\n` : '';
-  return {
-    type: 'pending-release',
-    repo,
-    title: `[Pending Release] ${repo}`,
-    body: formatIssueBody(intro + heading, items, links),
   };
 };
 
@@ -141,68 +123,10 @@ const formatRecoveryMarker = (repo: string, checks: string[], limit = ISSUE_BODY
     ? marker : `\n\n<!-- oss-issue-opener:ci:v1 ${repo} -->`;
 };
 
-const SUMMARY_PREFIX = '- ... and ';
-const SUMMARY_SUFFIX = ' more';
-const summaryLine = (hidden: number): string => `${SUMMARY_PREFIX}${hidden}${SUMMARY_SUFFIX}`;
-const SUMMARY_LINE = new RegExp(`^${SUMMARY_PREFIX.replace(/\./g, '\\.')}(\\d+)${SUMMARY_SUFFIX}$`);
-
-// Shrinks a list of lines from the end into a growing "... and N more" summary of the trailing
-// bullet lines dropped, until the result fits the budget or a non-bullet line is reached.
-const fitBulletList = (lines: string[], available: number, alreadyHidden = 0): string => {
-  let shown = lines.length;
-  let hidden = alreadyHidden;
-  let prefixLength = lines.reduce((length, line) => length + line.length, Math.max(0, shown - 1));
-  let summary = hidden > 0 ? summaryLine(hidden) : '';
-  while (shown > 0 && prefixLength + (summary ? 1 + summary.length : 0) > available && lines[shown - 1].startsWith('- ')) {
-    shown -= 1;
-    hidden += 1;
-    prefixLength -= lines[shown].length + (shown > 0 ? 1 : 0);
-    summary = summaryLine(hidden);
-  }
-  const retained = lines.slice(0, shown);
-  if (summary) retained.push(summary);
-  return retained.join('\n');
-};
-
-const formatIssueBody = (intro: string, items: string[], links: string): string => {
-  const available = ISSUE_BODY_LIMIT - intro.length - links.length;
-  return intro + fitBulletList(items, available) + links;
-};
-
-const escapeMarkdown = (s: string): string => s.replace(/[`[\]()]/g, '\\$&');
-
-const formatCodeSpan = (text: string): string => {
-  const length = Array.from(text.matchAll(/`+/g))
-    .reduce((max, run) => Math.max(max, run[0].length + 1), 1);
-  const delimiter = '`'.repeat(length);
-  return `${delimiter} ${text} ${delimiter}`;
-};
-
-const parseHttpUrl = (url: string): string | null => {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    return /[`[\]()]/.test(parsed.href) ? null : parsed.href;
-  } catch {
-    return null;
-  }
-};
-
 const formatFailedCheck = (check: FailedCheck): string => {
   const name = escapeMarkdown(check.name);
   const url = check.url ? parseHttpUrl(check.url) : null;
   return url ? `- [${name}](${url})` : `- ${name}`;
-};
-
-const formatChangedSources = (changedSources: string[]): string => {
-  if (changedSources.length === 0) return '';
-
-  const lines = ['**Source code changes:**'];
-  changedSources.slice(0, 5).forEach((file) => lines.push(`- \`${escapeMarkdown(file)}\``));
-  if (changedSources.length > 5) {
-    lines.push(`- ... and ${changedSources.length - 5} more files`);
-  }
-  return lines.join('\n') + '\n';
 };
 
 type OpenIssue = Awaited<ReturnType<typeof listCIAlerts>>[number];
@@ -228,6 +152,7 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
   const sorted = sortIssues(issues);
   const titlesByType = new Map<IssueType, Set<string>>();
   const ciCandidatesByRepo = new Map<string, RecoveryCandidate[]>();
+  const releaseIssuesByTitle = new Map<string, number>();
   const failures: Error[] = [];
   let login: ReturnType<typeof getAuthenticatedLogin> | undefined;
 
@@ -235,6 +160,7 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
     try {
       const existing = await listOpenIssueDetails(issueOwner, issueRepo, type);
       titlesByType.set(type, new Set(existing.map(({ title }) => title)));
+      if (type === 'pending-release') existing.forEach(({ title, number }) => releaseIssuesByTitle.set(title, number));
       if (type === 'ci-failure') {
         for (const alert of existing) {
           const recorded = readRecoveryMarker(alert.body);
@@ -276,6 +202,11 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
             console.error(`  [failed] Updating CI alert #${number}`, cause);
           }
         }
+      }
+      const releaseIssue = issue.type === 'pending-release' && duplicate ? releaseIssuesByTitle.get(issue.title) : undefined;
+      if (releaseIssue !== undefined && await refreshPendingReleaseIssue(releaseIssue, issue, await (login ??= getAuthenticatedLogin()))) {
+        updated = true;
+        console.log(`  [updated] ${issue.title} (#${releaseIssue})`);
       }
       if (duplicate) {
         if (!updated) console.log(`  [skip] ${issue.title} (already exists)`);

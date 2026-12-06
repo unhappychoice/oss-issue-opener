@@ -19,6 +19,12 @@ import { createIssuesInBatch } from '../dist/issue.js';
         return { status: 201, headers: {}, data, url: url.href };
       }
 
+      if (url.pathname === '/user') return { status: 200, headers: {}, data: { login: 'bot' }, url: url.href };
+      const existing = url.pathname.match(/\/issues\/(\d+)$/);
+      if (existing) {
+        const data = { number: Number(existing[1]), state: 'open', user: { login: 'someone-else' }, labels: [] };
+        return { status: 200, headers: {}, data, url: url.href };
+      }
       assert.equal(url.pathname, '/repos/unhappychoice/oss-issue-opener/issues');
       assert.equal(url.searchParams.get('state'), 'open');
       assert.equal(url.searchParams.get('per_page'), '100');
