@@ -31,6 +31,7 @@ export interface CIStatus {
 export type IssueType = 'ci-failure' | 'pending-release';
 
 export interface PendingIssue {
+  pullRequestsIncomplete?: boolean;
   repositoryId?: number;
   type: IssueType;
   repo: string;
@@ -44,12 +45,29 @@ export interface DependencyUpdate {
   to: string;
 }
 
+export interface LatestRelease {
+  tag: string;
+  publishedAt?: string;
+}
+
+export interface MergedPullRequest {
+  number: number;
+  title: string;
+}
+
+export interface ReleaseDetails {
+  release: LatestRelease;
+  commitCount?: number;
+  pullRequests?: MergedPullRequest[];
+  pullRequestsIncomplete?: boolean;
+}
+
 export type ReleaseStatus = (
   | { status: 'no-tag' }
   | { status: 'no-branch' | 'no-head' }
   | { status: 'up-to-date' }
   | { status: 'incomplete'; lookupErrors: unknown[] }
-  | { status: 'pending'; changedSources: string[]; dependencyUpdates: DependencyUpdate[]; compareUrl: string }
+  | ({ status: 'pending'; changedSources: string[]; dependencyUpdates: DependencyUpdate[]; compareUrl: string } & ReleaseDetails)
 ) & { lookupErrors?: unknown[] };
 
 export const ORGS = ['unhappychoice', 'irasutoya-tools', 'bitflyer-tools', 'circleci-tools'] as const;

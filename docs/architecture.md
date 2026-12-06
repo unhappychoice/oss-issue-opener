@@ -52,7 +52,10 @@ setup and check commands, see [Contributing](../CONTRIBUTING.md).
 | [checker.ts](../src/checker.ts) | CI classification, dependency bump parsing, and pending release decisions. |
 | [project-type.ts](../src/project-type.ts) | Root manifest detection and source path patterns; multiple ecosystems can be detected in one repository. |
 | [dependency.ts](../src/dependency.ts) | Lazy, cached manifest loading and production dependency checks across detected ecosystems. |
-| [issue.ts](../src/issue.ts) | Issue text, ordering, duplicate detection, and batch creation. |
+| [issue.ts](../src/issue.ts) | CI alert text, ordering, duplicate detection, and batch creation. |
+| [release-issue.ts](../src/release-issue.ts) | Pending release issue text and refreshes of existing pending release issues. |
+| [issue-format.ts](../src/issue-format.ts) | Markdown escaping and issue body size limits shared by issue builders. |
+| [commit-message.ts](../src/commit-message.ts) | Dependency bump and merged pull request parsing from commit messages. |
 | [concurrency-limiter.ts](../src/concurrency-limiter.ts) | Shared FIFO concurrency primitive. `runner.ts` uses it to bound concurrent repository scans, `github.ts` to bound check-suite page lookups and git-tree comparison fetches, `checker.ts` to bound dependency-bump commit file lookups, `dependency.ts` to bound gemspec downloads, and `npm-dependency-change.ts` to bound npm manifest downloads, each with its own capacity. |
 
 Dependency parsing also uses dedicated helpers for Ruby

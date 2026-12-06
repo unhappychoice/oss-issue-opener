@@ -134,6 +134,7 @@ test('release checks reuse parsed Node dependencies and report updates matching 
   assert.deepEqual(calls.map(({ path }) => path), ['package.json', 'package-lock.json', 'package-lock.json']);
   assert.deepEqual(result, {
     status: 'pending',
+    release: { tag: 'v1' },
     changedSources: ['src/main.ts'],
     dependencyUpdates: [
       { pkg: 'second', from: '97', to: '98' },
@@ -269,6 +270,7 @@ test('overlapping Ruby release scans share a gemspec download limit', async (t) 
     } }));
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'ruby'), {
       status: 'pending',
+      release: { tag: 'v1' },
       changedSources: [],
       dependencyUpdates: [{ pkg: 'rack', from: '3.0.0', to: '3.1.0' }],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1')}...${commitSha('heads/main')}`,
@@ -301,6 +303,7 @@ test('overlapping Ruby release scans share a gemspec download limit', async (t) 
     const lookupErrors = gemfile === null ? [gemspecError, gemfileError] : [gemspecError];
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'ruby'), matches ? {
       status: 'pending',
+      release: { tag: 'v1' },
       changedSources: [],
       dependencyUpdates: [{ pkg: 'rack', from: '3.1.0', to: '3.1.1' }],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1')}...${commitSha('heads/main')}`,
@@ -528,6 +531,7 @@ test('cached Go checks preserve exact requirements and ignore other directives',
       assert.equal(await isProductionDependency('owner', 'repo', 'org.example:run', 'kotlin'), false);
       assert.deepEqual(await checkPendingRelease('owner', 'repo', 'kotlin'), {
         status: 'pending',
+        release: { tag: 'v1' },
         changedSources: [],
         dependencyUpdates: [{ pkg: 'org.example:runtime', from: '1.0', to: '1.1' }],
         compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1')}...${commitSha('heads/main')}`,
@@ -564,6 +568,7 @@ test('cached Go checks preserve exact requirements and ignore other directives',
       } }));
       assert.deepEqual(await checkPendingRelease('owner', 'repo', 'kotlin'), {
         status: 'pending',
+        release: { tag: 'v1' },
         changedSources: [],
         dependencyUpdates: [{ pkg: 'org.example:runtime', from: '1.0', to: '1.1' }],
         compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1')}...${commitSha('heads/main')}`,

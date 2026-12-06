@@ -10,6 +10,10 @@ const setup = (t, create, existing = []) => {
   mockPublicRepository(t.mock);
   t.mock.method(getOctokit(), 'paginate', async () => existing);
   const attempts = t.mock.method(getOctokit().issues, 'create', create);
+  t.mock.method(getOctokit().users, 'getAuthenticated', async () => ({ data: { login: 'bot' } }));
+  t.mock.method(getOctokit().issues, 'get', async ({ issue_number }) => ({
+    data: { number: issue_number, state: 'open', user: { login: 'someone-else' }, labels: [] },
+  }));
   const logs = t.mock.method(console, 'log', () => {});
   const errors = t.mock.method(console, 'error', () => {});
   t.after(() => t.mock.restoreAll());

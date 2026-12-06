@@ -151,7 +151,7 @@ const checkRepo = async (
         return [];
       }
       log('📦', 'Release: pending');
-      return [{ ...buildPendingReleaseIssue(fullName, releaseStatus.changedSources, releaseStatus.dependencyUpdates, releaseStatus.compareUrl), ...source }];
+      return [{ ...buildPendingReleaseIssue(fullName, releaseStatus.changedSources, releaseStatus.dependencyUpdates, releaseStatus.compareUrl, releaseStatus), ...source }];
     }, []),
   ]);
 

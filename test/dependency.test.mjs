@@ -79,6 +79,7 @@ test('skips gemspec directories when loading Ruby dependencies', async () => {
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'ruby'),
       method === 'add_development_dependency' ? { status: 'up-to-date' } : {
         status: 'pending',
+        release: { tag: 'v1' },
         changedSources: [],
         dependencyUpdates: [{ pkg: 'rack', from: '3.0.0', to: '3.1.0' }],
         compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1')}...${commitSha('heads/main')}`,

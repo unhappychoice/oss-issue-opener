@@ -41,6 +41,7 @@ for (const scenario of ['diverged', 'reverted', 'ancestor']) {
 
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), reverted ? { status: 'up-to-date' } : {
       status: 'pending',
+      release: { tag: 'v1' },
       changedSources: [],
       dependencyUpdates: [{ pkg: 'foo', from: '1.0.0', to: '1.1.0' }],
       compareUrl: `https://github.com/owner/repo/compare/${tagSha}...${headSha}`,
@@ -81,6 +82,7 @@ for (const scenario of ['duplicate head read', 'baseline read', 'baseline parse'
     if (scenario === 'duplicate head read') {
       assert.deepEqual(release, {
         status: 'pending',
+        release: { tag: 'v1' },
         changedSources: [],
         dependencyUpdates: [{ pkg: 'runtime', from: '1.0.0', to: '2.0.0' }],
         compareUrl: `https://github.com/owner/repo/compare/${baseSha}...${headSha}`,
@@ -147,6 +149,7 @@ for (const lockfile of ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'])
 
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), {
       status: 'pending',
+      release: { tag: 'v1' },
       changedSources: [],
       dependencyUpdates: [{ pkg: 'lib', from: '1.0.0', to: '1.1.0' }],
       compareUrl: `https://github.com/owner/repo/compare/${baseSha}...${headSha}`,
@@ -210,6 +213,7 @@ for (const manifestChanged of [true, false]) {
     const lookupErrors = failedReads.map(() => lockError);
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), manifestChanged ? {
       status: 'pending',
+      release: { tag: 'v1' },
       changedSources: [],
       dependencyUpdates: [{ pkg: 'runtime', from: '1.0.0', to: '2.0.0' }],
       compareUrl: `https://github.com/owner/repo/compare/${baseSha}...${headSha}`,
@@ -241,6 +245,7 @@ test('reports a malformed npm lockfile alongside confirmed source changes', asyn
   const { lookupErrors, ...release } = await checkPendingRelease('owner', 'repo', 'node');
   assert.deepEqual(release, {
     status: 'pending',
+    release: { tag: 'v1' },
     changedSources: ['src/index.ts'],
     dependencyUpdates: [],
     compareUrl: `https://github.com/owner/repo/compare/${baseSha}...${headSha}`,
@@ -253,6 +258,7 @@ for (const [name, data, expected] of [
   ['malformed manifest', '{"dependencies":', { status: 'incomplete' }],
   ['malformed manifest with source changes', '{"dependencies":', {
     status: 'pending',
+    release: { tag: 'v1' },
     changedSources: ['src/index.ts'],
     dependencyUpdates: [],
     compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1')}...${commitSha('heads/main')}`,
@@ -318,6 +324,7 @@ cases.forEach(([name, manifest, pkg, expected]) => {
 
     assert.deepEqual(await checkPendingRelease('owner', 'repo', 'node'), expected ? {
       status: 'pending',
+      release: { tag: 'v1' },
       changedSources: [],
       dependencyUpdates: [{ pkg: 'constructor', from: '1.0.0', to: '2.0.0' }],
       compareUrl: `https://github.com/owner/repo/compare/${commitSha('refs/tags/v1')}...${commitSha('heads/main')}`,
@@ -383,6 +390,7 @@ for (const [lockfile, lockVersion, survivingProduction] of [
     const release = await checkPendingRelease('owner', 'repo', 'node');
     assert.deepEqual(release, survivingProduction ? {
       status: 'pending',
+      release: { tag: 'v1' },
       changedSources: [],
       dependencyUpdates: [{ pkg: surviving, from: '2.0.0', to: '2.1.0' }],
       compareUrl: `https://github.com/owner/repo/compare/${baseSha}...${headSha}`,
