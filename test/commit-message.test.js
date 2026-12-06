@@ -23,16 +23,27 @@ test('ignores commits without a pull request reference', () => {
   assert.equal(parsePullRequest('docs: mention #34 in passing'), null);
 });
 
-test('tracks unique non-bump pull requests in commit order while passing pages through', async () => {
+test('rejects zero and unsafe pull request numbers in merge and squash commits', () => {
+  for (const number of ['0', '9007199254740993']) {
+    assert.equal(parsePullRequest(`Merge pull request #${number} from owner/feature`), null);
+    assert.equal(parsePullRequest(`feat: add widget (#${number})`), null);
+  }
+});
+
+test('tracks unique pull requests in commit order and removes confirmed dependency bumps', async () => {
+  const dependencyBump = 'build(deps): bump clap from 1 to 2 (#3)';
+  const timeoutBump = 'feat: bump timeout from 10s to 30s';
   const tracker = trackPullRequests(pages(
-    ['Merge pull request #2 from owner/a\n\nfeat: first', 'build(deps): bump clap from 1 to 2 (#3)'],
-    ['Merge pull request #3 from owner/dependabot/cargo/clap\n\nchore(deps)(deps): bump clap from 1 to 2', 'feat: second (#4)', 'feat: first again (#2)'],
+    ['Merge pull request #2 from owner/a\n\nfeat: first', dependencyBump],
+    [`${timeoutBump} (#4)`, 'feat: first again (#2)'],
   ));
   const seen = [];
   for await (const page of tracker.getPages()) seen.push(page.length);
+  tracker.recordDependencyBump(dependencyBump);
 
-  assert.deepEqual(seen, [2, 3]);
-  assert.deepEqual(tracker.pullRequests(), [{ number: 2, title: 'feat: first' }, { number: 4, title: 'feat: second' }]);
+  assert.deepEqual(seen, [2, 2]);
+  assert.equal(tracker.isComplete(), true);
+  assert.deepEqual(tracker.pullRequests(), [{ number: 2, title: 'feat: first' }, { number: 4, title: timeoutBump }]);
 });
 
 test('drains pages and keeps pull requests found before a page failure', async () => {
@@ -41,6 +52,7 @@ test('drains pages and keeps pull requests found before a page failure', async (
     throw new Error('page 2 failed');
   });
 
-  assert.equal(await tracker.drain(), undefined);
+  await tracker.drain();
+  assert.equal(tracker.isComplete(), false);
   assert.deepEqual(tracker.pullRequests(), [{ number: 5, title: 'feat: kept' }]);
 });

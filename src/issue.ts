@@ -152,7 +152,7 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
   const sorted = sortIssues(issues);
   const titlesByType = new Map<IssueType, Set<string>>();
   const ciCandidatesByRepo = new Map<string, RecoveryCandidate[]>();
-  const releaseIssuesByTitle = new Map<string, number>();
+  const releaseIssuesByTitle = new Map<string, number[]>();
   const failures: Error[] = [];
   let login: ReturnType<typeof getAuthenticatedLogin> | undefined;
 
@@ -160,7 +160,12 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
     try {
       const existing = await listOpenIssueDetails(issueOwner, issueRepo, type);
       titlesByType.set(type, new Set(existing.map(({ title }) => title)));
-      if (type === 'pending-release') existing.forEach(({ title, number }) => releaseIssuesByTitle.set(title, number));
+      if (type === 'pending-release') {
+        existing.forEach(({ title, number }) => {
+          const numbers = releaseIssuesByTitle.get(title);
+          if (numbers) numbers.push(number); else releaseIssuesByTitle.set(title, [number]);
+        });
+      }
       if (type === 'ci-failure') {
         for (const alert of existing) {
           const recorded = readRecoveryMarker(alert.body);
@@ -203,10 +208,19 @@ export const createIssuesInBatch = async (issues: PendingIssue[]): Promise<void>
           }
         }
       }
-      const releaseIssue = issue.type === 'pending-release' && duplicate ? releaseIssuesByTitle.get(issue.title) : undefined;
-      if (releaseIssue !== undefined && await refreshPendingReleaseIssue(releaseIssue, issue, await (login ??= getAuthenticatedLogin()))) {
-        updated = true;
-        console.log(`  [updated] ${issue.title} (#${releaseIssue})`);
+      const releaseIssues = issue.type === 'pending-release' && !issue.pullRequestsIncomplete
+        ? releaseIssuesByTitle.get(issue.title) ?? []
+        : [];
+      for (const number of releaseIssues) {
+        try {
+          if (await refreshPendingReleaseIssue(number, issue, await (login ??= getAuthenticatedLogin()))) {
+            updated = true;
+            console.log(`  [updated] ${issue.title} (#${number})`);
+          }
+        } catch (cause) {
+          failures.push(new Error(`Failed to update pending release issue #${number}`, { cause }));
+          console.error(`  [failed] Updating pending release issue #${number}`, cause);
+        }
       }
       if (duplicate) {
         if (!updated) console.log(`  [skip] ${issue.title} (already exists)`);

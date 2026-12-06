@@ -144,9 +144,9 @@ lookup error and exits with a nonzero status after processing the batch.
 6. Summarizes the release in the issue body: the latest release tag and its publication date, the
    number of commits since the release, and the pull requests merged since then. Pull requests are
    read from merge commit subjects (`Merge pull request #N from ...`) and squash commit subjects
-   ending in `(#N)`; dependency bump pull requests are left to the dependency update list. Only the
-   first 30 pull requests are listed, and `@` mentions and `#N` references in their titles are
-   neutralized so the tracker issue neither pings people nor links unrelated tracker issues
+   ending in `(#N)`. Pull requests already represented in the dependency update list are omitted.
+   The issue lists up to 30 pull requests, shortens long titles, and neutralizes `@` mentions and
+   `#N` references in titles.
 
 Source changes alone qualify: for example, a change to `src/index.ts` with the commit
 `fix: handle empty input` triggers a pending release notification without any dependency updates.
@@ -175,7 +175,8 @@ All detected issues are collected, sorted by:
 
 Then processed in batch, creating missing issues and updating recovery metadata on existing CI alerts.
 An existing open pending release issue created by the authenticated account keeps its title and labels,
-and its body is rewritten with the latest scan results when they differ.
+and its body is rewritten when the latest scan results differ and all comparison pages were retrieved.
+If a later comparison page fails, a newly created issue marks its pull request list as incomplete.
 Creation failures are logged per issue, and remaining issues are still attempted.
 After the batch, any failures are reported together and the process exits with a nonzero status.
 

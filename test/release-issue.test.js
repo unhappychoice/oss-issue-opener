@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { getOctokit, initOctokit } from '../dist/github.js';
+import { ISSUE_BODY_LIMIT } from '../dist/issue-format.js';
 import { createIssuesInBatch } from '../dist/issue.js';
 import { buildPendingReleaseIssue, refreshPendingReleaseIssue } from '../dist/release-issue.js';
 import { mockPublicRepository } from './helpers/github.mjs';
@@ -51,6 +52,19 @@ test('summarizes pull requests beyond the display limit', () => {
 
   assert.ok(body.includes('/pull/30) change 30\n- ... and 2 more pull requests\n'));
   assert.ok(!body.includes('/pull/31)'));
+});
+
+test('bounds long escaped pull request titles and retains the compare link', () => {
+  const title = '[@alice](#123)`'.repeat(5000);
+  const pullRequests = Array.from({ length: 30 }, (_, index) => ({ number: index + 1, title }));
+  const dependencies = [{ pkg: 'package', from: '1', to: '2' }];
+  const { body } = buildPendingReleaseIssue('owner/repo', ['src/a.ts'], dependencies, compareUrl, details({ pullRequests }));
+
+  assert.ok(body.length <= ISSUE_BODY_LIMIT);
+  assert.match(body, /…\n/);
+  assert.ok(body.includes('/pull/30)'));
+  assert.ok(body.includes('- ` package ` ` 1 ` -> ` 2 `'));
+  assert.ok(body.includes(compareUrl));
 });
 
 const setupRefresh = (t, current, author = 'bot') => {
@@ -108,4 +122,45 @@ test('a batch refreshes an existing pending release issue instead of creating a 
   assert.equal(create.mock.callCount(), 0);
   assert.equal(update.mock.calls[0].arguments[0].body, fresh.body);
   assert.ok(logs.mock.calls.some(({ arguments: [message] }) => message === `  [updated] ${fresh.title} (#1)`));
+});
+
+test('keeps the current issue body when comparison pagination is incomplete', async (t) => {
+  const { update, refresh } = setupRefresh(t, listed);
+  const partial = buildPendingReleaseIssue('owner/repo', ['src/a.ts'], [], compareUrl,
+    details({ pullRequestsIncomplete: true }));
+  t.mock.method(getOctokit(), 'paginate', async () => [listed]);
+
+  assert.equal(await refresh(partial), false);
+  await createIssuesInBatch([partial]);
+
+  assert.equal(getOctokit().issues.get.mock.callCount(), 0);
+  assert.equal(update.mock.callCount(), 0);
+});
+
+test('refreshes all eligible issues with the same title even when a human issue is listed last', async (t) => {
+  const { update } = setupRefresh(t, listed);
+  const matches = [listed, { ...listed, number: 2 }, { ...listed, number: 3, user: { login: 'human' } }];
+  getOctokit().issues.get.mock.mockImplementation(async ({ issue_number }) => ({
+    data: matches.find(({ number }) => number === issue_number),
+  }));
+  t.mock.method(getOctokit(), 'paginate', async () => matches);
+  t.mock.method(getOctokit().users, 'getAuthenticated', async () => ({ data: { login: 'bot' } }));
+
+  await createIssuesInBatch([fresh]);
+
+  assert.deepEqual(update.mock.calls.map(({ arguments: [{ issue_number }] }) => issue_number), [1, 2]);
+});
+
+test('continues refreshing same-title issues when one update fails', async (t) => {
+  const { update } = setupRefresh(t, listed);
+  t.mock.method(getOctokit(), 'paginate', async () => [listed, { ...listed, number: 2 }]);
+  t.mock.method(getOctokit().users, 'getAuthenticated', async () => ({ data: { login: 'bot' } }));
+  update.mock.mockImplementation(async ({ issue_number }) => {
+    if (issue_number === 1) throw new Error('Update failed');
+    return { data: {} };
+  });
+  t.mock.method(console, 'error', () => {});
+
+  await assert.rejects(createIssuesInBatch([fresh]), { message: 'Issue batch failed with 1 errors' });
+  assert.deepEqual(update.mock.calls.map(({ arguments: [{ issue_number }] }) => issue_number), [1, 2]);
 });

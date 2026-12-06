@@ -31,6 +31,7 @@ export interface CIStatus {
 export type IssueType = 'ci-failure' | 'pending-release';
 
 export interface PendingIssue {
+  pullRequestsIncomplete?: boolean;
   repositoryId?: number;
   type: IssueType;
   repo: string;
@@ -58,6 +59,7 @@ export interface ReleaseDetails {
   release: LatestRelease;
   commitCount?: number;
   pullRequests?: MergedPullRequest[];
+  pullRequestsIncomplete?: boolean;
 }
 
 export type ReleaseStatus = (

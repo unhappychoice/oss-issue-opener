@@ -23,7 +23,7 @@ const stubRelease = (t) => {
 test('detects a production bump after the first 250 commits', async (t) => {
   const repos = stubRelease(t);
   mockCommitFiles(t.mock, ['package-lock.json']);
-  const messages = [...commits(250), { sha: 'bump', commit: { message: 'Bump example from 1.0.0 to 2.0.0' } }];
+  const messages = [...commits(250), { sha: 'bump', commit: { message: 'Bump example from 1.0.0 to 2.0.0 (#42)' } }];
   const compare = t.mock.method(repos, 'compareCommits', async ({ page, per_page }) => ({
     data: {
       ...(page === 1 ? { files: [{ filename: 'package-lock.json' }] } : {}),
@@ -165,6 +165,28 @@ test('returns no changed files or commits for matching SHAs without comparing', 
   assert.equal(compare.mock.callCount(), 0);
 });
 
+test('marks a source-only pull request list incomplete when a later page fails', async (t) => {
+  const repos = stubRelease(t);
+  t.mock.method(repos, 'compareCommits', async ({ page }) => {
+    if (page > 1) throw new Error('Comparison page failed');
+    return { data: {
+      files: [{ filename: 'src/index.ts' }],
+      total_commits: 120,
+      commits: [...commits(99), { sha: 'timeout', commit: { message: 'feat: bump timeout from 10s to 30s (#42)' } }],
+    } };
+  });
+
+  const result = await checkPendingRelease('owner', 'repo', 'node');
+
+  assert.equal(result.status, 'pending');
+  assert.equal(result.commitCount, 120);
+  assert.equal(result.pullRequestsIncomplete, true);
+  assert.deepEqual(result.pullRequests, [{ number: 42, title: 'feat: bump timeout from 10s to 30s' }]);
+  const issue = buildPendingReleaseIssue('owner/repo', result.changedSources, result.dependencyUpdates, result.compareUrl, result);
+  assert.equal(issue.pullRequestsIncomplete, true);
+  assert.match(issue.body, /merged pull request list is incomplete/);
+});
+
 test('reports an incomplete release investigation when subsequent comparison pages fail', async (t) => {
   const repos = stubRelease(t);
   const failure = new Error('Comparison page failed');
@@ -234,6 +256,7 @@ test('preserves comparison order for out-of-order lookups when a later page fail
     { pkg: 'example-2', from: '1.0.0', to: '2.0.0' },
     { pkg: 'example-3', from: '1.0.0', to: '3.0.0' },
   ]);
+  assert.equal(result.pullRequestsIncomplete, true);
   assert.deepEqual(result.lookupErrors, [failure]);
 });
 

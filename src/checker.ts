@@ -156,7 +156,8 @@ export const checkPendingRelease = async (
   const pullRequests = trackPullRequests(getCommitPages);
   const { dependencyUpdates, lookupErrors } = await findDependencyUpdates(
     owner, repo, pullRequests.getPages, dependencyTypes, headSha, getPinnedContents, budget, loadManifest,
-    createNpmDependencyChangeChecker(owner, repo, mergeBaseSha, headSha, files, budget, loadManifest)
+    createNpmDependencyChangeChecker(owner, repo, mergeBaseSha, headSha, files, budget, loadManifest),
+    pullRequests.recordDependencyBump
   );
 
   const compareUrl = `https://github.com/${owner}/${repo}/compare/${baseSha}...${headSha}`;
@@ -167,6 +168,7 @@ export const checkPendingRelease = async (
       status: 'pending', changedSources, dependencyUpdates, compareUrl, release,
       ...(totalCommits === undefined ? {} : { commitCount: totalCommits }),
       ...(merged.length > 0 ? { pullRequests: merged } : {}),
+      ...(!pullRequests.isComplete() ? { pullRequestsIncomplete: true } : {}),
       ...(lookupErrors.length > 0 ? { lookupErrors } : {}),
     };
   }
@@ -182,7 +184,8 @@ const findDependencyUpdates = async (
   getContents: GetContents,
   budget: ManifestBudget,
   loadManifest: ReturnType<typeof createNodeManifestLoader>,
-  hasNpmChange: ReturnType<typeof createNpmDependencyChangeChecker>
+  hasNpmChange: ReturnType<typeof createNpmDependencyChangeChecker>,
+  recordDependencyBump: (message: string) => void
 ): Promise<{ dependencyUpdates: DependencyUpdate[]; lookupErrors: unknown[] }> => {
   if (types.length === 0) return { dependencyUpdates: [], lookupErrors: [] };
   const checkers = types.map((type) => ({
@@ -217,9 +220,10 @@ const findDependencyUpdates = async (
   let nextIndex = 0;
   let notifySlot: (() => void) | undefined;
   const lookupErrors: unknown[] = [];
-  const schedule = (sha: string, bump: DependencyUpdate) => {
+  const schedule = (sha: string, bump: DependencyUpdate, message: string) => {
     const index = nextIndex++;
     const task = checkBump(sha, bump).then((result) => {
+      if (result.updates.length) recordDependencyBump(message);
       if (result.updates.length || result.productionErrors.length || result.snapshotFailures.length || result.fileErrors.length) {
         results.push({ index, result });
       }
@@ -239,7 +243,7 @@ const findDependencyUpdates = async (
         if (active.size >= commitFileLookupCapacity) {
           await new Promise<void>((resolve) => { notifySlot = resolve; });
         }
-        schedule(sha, bump);
+        schedule(sha, bump, message);
       }
     }
   } catch (error) {
