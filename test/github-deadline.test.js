@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { getDefaultBranchHead, getFileContent, initOctokit, MAX_MANIFEST_BYTES } from '../dist/github.js';
+import { getDefaultBranchHead, getFileContent, getOctokit, initOctokit, MAX_MANIFEST_BYTES } from '../dist/github.js';
 import { publicRepository } from './helpers/github.mjs';
 
 const entryPoint = fileURLToPath(new URL('../dist/index.js', import.meta.url));
@@ -14,6 +14,26 @@ const mockManifestFetch = (tracker, stream) => {
     return new Response(new ReadableStream(stream));
   });
 };
+
+test('locks an unparsed response body before outer hooks await', async (t) => {
+  initOctokit('test-token');
+  const body = new ReadableStream({
+    start(stream) {
+      stream.enqueue(new TextEncoder().encode('[package]'));
+      stream.close();
+    },
+  });
+  t.mock.method(globalThis, 'fetch', async (url) =>
+    new URL(url).pathname === '/repos/owner/repo' ? Response.json(publicRepository) : new Response(body));
+
+  const { data } = await getOctokit().request('GET /repos/{owner}/{repo}/contents/{path}', {
+    owner: 'owner', repo: 'repo', path: 'Cargo.toml', request: { parseSuccessResponseBody: false },
+  });
+
+  assert.equal(body.locked, true);
+  assert.notEqual(data, body);
+  assert.equal(await new Response(data).text(), '[package]');
+});
 
 test('propagates a raw manifest body read failure', async (t) => {
   const failure = new Error('Manifest stream interrupted');

@@ -20,7 +20,7 @@ export const initOctokit = (token: string, requestTimeoutMs = REQUEST_TIMEOUT_MS
     // The inner Octokit hooks share this request's options object.
     options.request = { ...options.request, signal };
     // Octokit can swallow body-read errors while parsing a response.
-    return Promise.resolve(request(options)).finally(() => signal.throwIfAborted());
+    return Promise.resolve(request(options)).then(holdResponseBody).finally(() => signal.throwIfAborted());
   });
   client.hook.wrap('request', async (request, options) => {
     const endpoint = client.request.endpoint(options);
@@ -49,6 +49,19 @@ export const initOctokit = (token: string, requestTimeoutMs = REQUEST_TIMEOUT_MS
     return response;
   });
 };
+
+// Fetch cancels an unread body once its Response is garbage collected, and Octokit keeps only the
+// body stream of an unparsed response, so lock it before any later await without reading ahead.
+const holdResponseBody = <T extends { data: unknown }>(response: T): T =>
+  response.data instanceof ReadableStream ? { ...response, data: lazyStream(response.data.getReader()) } : response;
+
+const lazyStream = (reader: ReadableStreamDefaultReader<Uint8Array>): ReadableStream<Uint8Array> => new ReadableStream({
+  async pull(controller) {
+    const { done, value } = await reader.read();
+    if (done) controller.close(); else controller.enqueue(value);
+  },
+  cancel: (reason) => reader.cancel(reason),
+}, { highWaterMark: 0 });
 
 export const getOctokit = (): Octokit => {
   if (!octokit) throw new Error('Octokit not initialized. Call initOctokit first.');
