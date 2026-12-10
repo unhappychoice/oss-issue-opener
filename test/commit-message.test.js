@@ -46,6 +46,18 @@ test('tracks unique pull requests in commit order and removes confirmed dependen
   assert.deepEqual(tracker.pullRequests(), [{ number: 2, title: 'feat: first' }, { number: 4, title: timeoutBump }]);
 });
 
+test('removes a merged dependency pull request whose bump commit was confirmed', async () => {
+  const tracker = trackPullRequests(pages([
+    'chore(deps)(deps): bump clap from 1 to 2',
+    'Merge pull request #6 from owner/dependabot/cargo/clap\n\nchore(deps)(deps): bump clap from 1 to 2',
+    'Merge pull request #7 from owner/dependabot/npm/eslint\n\nchore(deps-dev): bump eslint from 8 to 9',
+  ]));
+  await tracker.drain();
+  tracker.recordDependencyBump('chore(deps)(deps): bump clap from 1 to 2');
+
+  assert.deepEqual(tracker.pullRequests(), [{ number: 7, title: 'chore(deps-dev): bump eslint from 8 to 9' }]);
+});
+
 test('drains pages and keeps pull requests found before a page failure', async () => {
   const tracker = trackPullRequests(async function* () {
     yield [{ sha: 'a', message: 'feat: kept (#5)' }];

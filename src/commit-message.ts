@@ -23,6 +23,7 @@ export const parsePullRequest = (msg: string): MergedPullRequest | null => {
 export const trackPullRequests = (getCommitPages: () => AsyncIterable<ComparedCommit[]>) => {
   const found = new Map<number, MergedPullRequest>();
   const dependencyPullRequests = new Set<number>();
+  const dependencyBumps = new Set<string>();
   let complete = false;
   const record = (page: ComparedCommit[]) => page
     .map(({ message }) => parsePullRequest(message))
@@ -38,17 +39,27 @@ export const trackPullRequests = (getCommitPages: () => AsyncIterable<ComparedCo
   const drain = async () => {
     for await (const page of getPages()) void page;
   };
+  // A merge commit carries the bump only in its pull request title, so production bumps are also
+  // matched by their parsed update to hide merged dependency pull requests.
   const recordDependencyBump = (message: string) => {
     const pr = parsePullRequest(message);
     if (pr) dependencyPullRequests.add(pr.number);
+    const bump = parseBumpCommit(message);
+    if (bump) dependencyBumps.add(bumpKey(bump));
+  };
+  const isDependencyPullRequest = ({ number, title }: MergedPullRequest) => {
+    const bump = parseBumpCommit(title);
+    return dependencyPullRequests.has(number) || (bump !== null && dependencyBumps.has(bumpKey(bump)));
   };
   return {
     getPages, recordDependencyBump,
     drain: () => drain().catch(() => undefined),
     isComplete: () => complete,
-    pullRequests: () => [...found.values()].filter(({ number }) => !dependencyPullRequests.has(number)),
+    pullRequests: () => [...found.values()].filter((pr) => !isDependencyPullRequest(pr)),
   };
 };
+
+const bumpKey = ({ pkg, from, to }: DependencyUpdate): string => JSON.stringify([pkg, from, to]);
 
 const validPullRequest = (identifier: string, title: string): MergedPullRequest | null => {
   const number = Number(identifier);
